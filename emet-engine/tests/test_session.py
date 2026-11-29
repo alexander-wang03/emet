@@ -1840,10 +1840,10 @@ def test_tags_in_the_reply_are_lifted_out_before_the_voice_reported_and_acted_on
     assert "".join(e.text for e in events if isinstance(e, TextDelta)) == "Oh! Tell me more. "
     assert [i.name for i in intents] == ["express.curiosity", "attend.speaker"]
     assert [i.name for i in seen] == ["express.curiosity", "attend.speaker"]
-    assert [s.text for s in spoken] == ["hm?", "Oh!", "Tell me more."]
+    assert [s.text for s in spoken] == ["hmm?", "Oh!", "Tell me more."]
     from emet_providers.mock import read_back
 
-    assert read_back(read_wav(out)[1]) == "hm? Oh! Tell me more."
+    assert read_back(read_wav(out)[1]) == "hmm? Oh! Tell me more."
     attended = next(p for p in performed if p.intent.name == "attend.speaker")
     assert attended.outcome == "silent" and attended.ok
     done = events[-1]

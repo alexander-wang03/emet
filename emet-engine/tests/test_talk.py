@@ -241,7 +241,7 @@ def test_the_trailing_clause_is_announced(tmp_path, monkeypatch, capsys):
 
 def test_intents_the_model_tagged_are_listed_and_acted_on_and_never_read_aloud(tmp_path, monkeypatch, capsys):
     """The tag's name is never said; what the body does with it is. On a
-    bodiless body curiosity is "hm?" in the robot's own voice."""
+    bodiless body curiosity is "hmm?" in the robot's own voice."""
     out = str(tmp_path / "tagged.wav")
     wav = write_wav(tmp_path / "i.wav", spoken(b"hello"))
     manifest = body(wav, out)
@@ -256,7 +256,7 @@ def test_intents_the_model_tagged_are_listed_and_acted_on_and_never_read_aloud(t
     from emet_providers.mock import read_back
 
     with wave.open(out, "rb") as w:
-        assert read_back(w.readframes(w.getnframes())) == "hm? Hello! Tell me more."
+        assert read_back(w.readframes(w.getnframes())) == "hmm? Hello! Tell me more."
 
 
 def test_an_interrupted_run_still_reports(tmp_path, monkeypatch, capsys):

@@ -259,7 +259,7 @@ def test_a_later_chain_file_wins(tmp_path):
     once = load_chains([first])
     twice = load_chains([first, second])
 
-    assert shipped["express.curiosity"].voice_rung.params["filler"] == ["hm?", "hmm."]
+    assert shipped["express.curiosity"].voice_rung.params["filler"] == ["hmm?", "hmm."]
     assert once["express.curiosity"].voice_rung.params["filler"] == ["ooh?"]
     assert twice["express.curiosity"].voice_rung.params["filler"] == ["eh?"]
     assert len(once["express.curiosity"].rungs) == 2, "the override replaces the whole ladder"

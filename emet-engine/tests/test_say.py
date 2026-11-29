@@ -412,7 +412,7 @@ def test_to_writes_a_wav_at_the_voices_rate_whatever_the_manifest_names(at, monk
     with wave.open(str(at / "kettle.wav"), "rb") as w:
         assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 22050)
         pcm = w.readframes(w.getnframes())
-    found = [pcm.find(word) for word in (b"hm?", b"The", b"kettle", b"has", b"boiled.")]
+    found = [pcm.find(word) for word in (b"hmm?", b"The", b"kettle", b"has", b"boiled.")]
     assert -1 not in found and found == sorted(found)
     out = capsys.readouterr().out
     assert "  said     1 sentence(s) and 1 filler(s); voice first " in out
@@ -532,7 +532,7 @@ def test_a_sentence_that_runs_into_a_tag_is_said_before_it(at, monkeypatch, caps
     assert say.main(list(case.argv)) == 0
     with wave.open(str(at / "out.wav"), "rb") as w:
         pcm = w.readframes(w.getnframes())
-    found = [pcm.find(word) for word in (b"boiled.", b"hm?", b"Shall")]
+    found = [pcm.find(word) for word in (b"boiled.", b"hmm?", b"Shall")]
     assert -1 not in found and found == sorted(found)
     assert "  said     2 sentence(s) and 1 filler(s)" in capsys.readouterr().out
 
@@ -580,7 +580,7 @@ def test_the_sink_line_names_a_wav_sinks_file_and_nothing_else():
 
 def test_the_said_line_counts_what_was_heard():
     spoken = (
-        SpokenSentence("hm?", 64, from_reply=False),
+        SpokenSentence("hmm?", 64, from_reply=False),
         SpokenSentence("Fine.", 64),
         SpokenSentence("Lost.", 0, error="simulated"),
         SpokenSentence("Silent.", 0),
@@ -599,7 +599,7 @@ def test_an_explanation_of_two_sentences_is_one_filler():
     spoken = (
         SpokenSentence("I cannot come to you.", 64, from_reply=False),
         SpokenSentence("I have no wheels.", 64, from_reply=False),
-        SpokenSentence("hm?", 0, error="simulated", from_reply=False),
+        SpokenSentence("hmm?", 0, error="simulated", from_reply=False),
         SpokenSentence("Fine.", 64),
     )
     said = say.Said(spoken, 3.0, added=(2, 1))

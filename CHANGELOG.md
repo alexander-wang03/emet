@@ -256,6 +256,10 @@ Say plainly what failed, what it spent, and how long you waited.
   errors, and that the part declared first wins a rung two parts fit (#21)
 
 ### Fixed
+- The reference voice no longer reads three fillers as letter names:
+  curiosity's and confusion's `hm?` is `hmm?`, concern's `hm.` is `hmm.`,
+  and boredom and affection drop `mm.`, which no spelling tried made a
+  word (#21)
 - An audio source or sink that cannot start, such as a missing replay file
   or a sink file that cannot be opened, is refused in one line naming the
   plugin and the program exits 1, where it printed a traceback of about 40

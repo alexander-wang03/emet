@@ -83,14 +83,14 @@ def test_curiosity_on_a_bodiless_body_is_a_filler_in_the_voice_and_the_fillers_t
     actor, voice = actor_for("bodiless.yaml")
     for _ in range(3):
         perform(actor, intents.make("express", "curiosity"))
-    assert voice.said == ["hm?", "hmm.", "hm?"]
+    assert voice.said == ["hmm?", "hmm.", "hmm?"]
 
 
 def test_a_filler_that_is_not_a_word_is_never_read_out():
     """The validator refuses one in a chain file; a chain built in code can
     still carry a null, which `str()` would have made "None"."""
     actor, _ = actor_for("bodiless.yaml")
-    assert [actor._filler("express.curiosity", ["hm?", None, 3]) for _ in range(3)] == ["hm?"] * 3
+    assert [actor._filler("express.curiosity", ["hmm?", None, 3]) for _ in range(3)] == ["hmm?"] * 3
     assert actor._filler("express.joy", [None]) is None
 
 

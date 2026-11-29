@@ -256,7 +256,7 @@ def test_a_tag_is_acted_on_where_it_stood_inside_one_delta(tmp_path):
             return session.last_spoken
 
     spoken = run(scenario())
-    assert [s.text for s in spoken] == ["hm?", "Oh!", "Tell me more."]
+    assert [s.text for s in spoken] == ["hmm?", "Oh!", "Tell me more."]
 
 
 def test_a_boot_that_fails_part_way_puts_the_parts_it_started_back_to_rest(tmp_path, monkeypatch):
@@ -645,9 +645,9 @@ def test_a_printed_reply_has_its_tags_lifted_and_acted_on(tmp_path):
         (("Well... [express.thinking] Let me see.",), ["Well...", "hmm.", "Let me see."]),
         (("Nice to meet you.[express.delight] What is your name?",), ["Nice to meet you.", "oh!", "What is your name?"]),
         (("That is great news![express.delight]",), ["That is great news!", "oh!"]),
-        (("Okay, [express.curiosity] why?",), ["hm?", "Okay, why?"]),
-        (("Ask Dr.", "[express.curiosity]", " Smith now."), ["hm?", "Ask Dr. Smith now."]),
-        (("It costs 3.", "[express.curiosity]", "50 dollars."), ["hm?", "It costs 3.50 dollars."]),
+        (("Okay, [express.curiosity] why?",), ["hmm?", "Okay, why?"]),
+        (("Ask Dr.", "[express.curiosity]", " Smith now."), ["hmm?", "Ask Dr. Smith now."]),
+        (("It costs 3.", "[express.curiosity]", "50 dollars."), ["hmm?", "It costs 3.50 dollars."]),
     ],
 )
 def test_a_filler_lands_after_a_sentence_already_ended_and_before_the_one_it_is_in(tmp_path, deltas, expected):
@@ -885,7 +885,7 @@ def test_a_filler_is_heard_and_not_counted_as_a_sentence_of_the_reply(tmp_path):
             return session.last_spoken, session.stats
 
     spoken, stats = run(scenario())
-    assert [s.text for s in spoken] == ["hm?", "Well.", "That is odd."]
+    assert [s.text for s in spoken] == ["hmm?", "Well.", "That is odd."]
     assert [s.from_reply for s in spoken] == [False, True, True]
     assert stats.sentences_spoken == 2
 
