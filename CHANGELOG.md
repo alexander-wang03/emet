@@ -12,7 +12,7 @@ is one line per change. The evidence behind it, what was run and on which
 machine and what the numbers were, lives in the pull request the entry
 names, and GitHub keeps that beside the commit.
 
-## [0.5.7] - 2026-11-27
+## [0.5.7] - 2026-11-28
 
 Say plainly what failed, what it spent, and how long you waited.
 
