@@ -20,7 +20,7 @@ express.curiosity:
       params: {hue: 190, period_ms: 1200}
     - actuator: {voice: true}
       action: inflect
-      params: {preset: rising, filler: ["hm?", "hmm."]}
+      params: {preset: rising, filler: ["hmm?", "hmm."]}
 
 express.delight:
   mode: first
@@ -55,7 +55,7 @@ express.confusion:
       params: {hue: 35, period_ms: 1600}
     - actuator: {voice: true}
       action: inflect
-      params: {preset: rising, filler: ["hm?", "wait..."]}
+      params: {preset: rising, filler: ["hmm?", "wait..."]}
 
 express.concern:
   mode: first
@@ -71,7 +71,7 @@ express.concern:
       params: {hue: 210, brightness: 0.35, period_ms: 1800}
     - actuator: {voice: true}
       action: inflect
-      params: {preset: soft, filler: ["oh.", "hm."]}
+      params: {preset: soft, filler: ["oh.", "hmm."]}
 
 express.amusement:
   mode: first
@@ -103,7 +103,7 @@ express.boredom:
       params: {hue: 220, brightness: 0.2, period_ms: 3000}
     - actuator: {voice: true}
       action: inflect
-      params: {preset: flat, filler: ["mm.", "hm."]}
+      params: {preset: flat, filler: ["hmm."]}
 
 express.surprise:
   mode: first
@@ -135,7 +135,7 @@ express.affection:
       params: {hue: 20, brightness: 0.6, period_ms: 2400}
     - actuator: {voice: true}
       action: inflect
-      params: {preset: warm, filler: ["mm.", "hey."]}
+      params: {preset: warm, filler: ["hey."]}
 
 express.thinking:
   mode: first
