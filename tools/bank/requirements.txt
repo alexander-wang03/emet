@@ -98,7 +98,7 @@ av==19.0.2                   # label.py hands whisper samples, so av decodes not
 cffi==2.1.1
 click==8.5.1
 colorama==0.4.6              # pulled in on Windows only
-filelock==4.2.12
+filelock==4.3.0
 flatbuffers==25.12.19
 fsspec==2026.9.0
 h11==0.16.0
@@ -110,7 +110,7 @@ onnxruntime==1.32.0          # faster-whisper's voice filter, which label.py lea
 packaging==26.3
 protobuf==7.36.2
 pycparser==3.12
-PyYAML==6.0.3
+PyYAML==6.0.4
 sounddevice==0.5.6           # pocketsphinx's dependency. label.py blocks its import, so no device opens
 tokenizers==0.23.3
 tqdm==4.70.1
