@@ -140,8 +140,8 @@ jobs:
 
   # The four suites, the dependency licences and the CLI on the examples, on
   # each supported Python. On 3.13 the suites run under Python's development
-  # mode, the tools' own tests run, the piper and audio extras get the
-  # licence gate in a venv of their own (ledger L20), and coverage is
+  # mode, the tools' own tests run, the piper, audio and sherpa extras get
+  # the licence gate in a venv of their own (ledger L20), and coverage is
   # printed with no floor.
   test:
     name: test (py${{ matrix.python-version }})
@@ -161,9 +161,10 @@ jobs:
       - run: python tools/ci.py test --install
 
   # The same four suites with every optional extra absent: no pocketsphinx,
-  # no sounddevice, no websockets, no httpx, no piper-tts. A body that only
-  # ever wakes installs none of them, and every test that needs one has to
-  # skip. This used to be a rule that lived on one laptop; now it is a job.
+  # no sounddevice, no websockets, no httpx, no piper-tts, no sherpa-onnx. A
+  # body that only ever wakes installs none of them, and every test that
+  # needs one has to skip. This used to be a rule that lived on one laptop;
+  # now it is a job.
   bare:
     name: test (no extras)
     runs-on: ubuntu-latest

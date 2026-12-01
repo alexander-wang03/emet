@@ -40,12 +40,15 @@ from emet_engine.cli import (
     identity_line,
     install_stop_signals,
     live_line,
+    not_stated_stages,
     open_events,
     print_explanation,
     print_failure,
     print_run_footer,
     provider_lines,
+    read_capture_start,
     state_warnings,
+    wake_engine,
 )
 from emet_engine.keys import load_keys
 from emet_engine.session import EngineError, Exchange, ListenSession
@@ -138,8 +141,12 @@ async def _talk(args: argparse.Namespace, board_start: board.BoardReading | None
         chains=args.chains or (),
         state=args.state,
     )
+    capture = read_capture_start(session, stats=args.stats)
     with live_line(session, stats=args.stats):
-        return await _talk_to(session, args, board_start, events, name=name, speaker=speaker, out=out, loaded=loaded)
+        return await _talk_to(
+            session, args, board_start, events, name=name, speaker=speaker, out=out, loaded=loaded,
+            capture_start=capture,
+        )
 
 
 async def _talk_to(
@@ -152,13 +159,15 @@ async def _talk_to(
     speaker: Speaker,
     out: StatsLines,
     loaded: Any,
+    capture_start: tuple[board.CaptureReading, ...] | None = None,
 ) -> int:
     async with session:
         assert session.format is not None
         state_warnings(session)
+        session.stats.not_stated = not_stated_stages(session)
         described = [
             f"{name} is listening for {session.phrase!r}",
-            f"  wake     {session.engine_name} on {session.source_name}, "
+            f"  wake     {wake_engine(session)} on {session.source_name}, "
             f"{session.format.sample_rate} Hz",
             *provider_lines(session, "emet-talk"),
             f"  patience {session.patience_ms} ms"
@@ -185,7 +194,7 @@ async def _talk_to(
                 task.uncancel()
 
         print(f"\n{'stopped' if interrupted else 'source ended'}. {exchanges} exchange(s).")
-        print_run_footer(session, stats=args.stats, board_start=board_start, events=events)
+        print_run_footer(session, stats=args.stats, board_start=board_start, events=events, capture_start=capture_start)
     return 0
 
 

@@ -109,7 +109,8 @@ SHIPPED: dict[str, dict[str, str]] = {
     GROUP_SENSOR: {"emet_hal.mock_sensor": "emet_hal.mock:MockSensor"},
     GROUP_LOCOMOTION: {"differential": "emet_hal.differential:DifferentialDrive",
                        "tracked": "emet_hal.tracked:TrackedDrive"},
-    GROUP_WAKE: {"pocketsphinx": "emet_hal.pocketsphinx_wake:PocketSphinxWake", "mock": "emet_hal.mock:MockWake"},
+    GROUP_WAKE: {"pocketsphinx": "emet_hal.pocketsphinx_wake:PocketSphinxWake",
+                 "sherpa-onnx": "emet_hal.sherpa_onnx_wake:SherpaOnnxWake", "mock": "emet_hal.mock:MockWake"},
     GROUP_AUDIO: {"microphone": "emet_hal.audio:MicrophoneSource", "wav": "emet_hal.audio:WavSource"},
     GROUP_AUDIO_OUT: {"speaker": "emet_hal.audio:Speaker", "wav": "emet_hal.audio:WavSink",
                       "null": "emet_hal.audio:NullSink"},
@@ -149,6 +150,28 @@ def _shipped_by(distribution: str) -> dict[str, dict[str, str]]:
 #: A second distribution that offers `openai` in `emet.llm`, as a fork
 #: installed beside `emet-providers` would.
 FORK = Written("emet-openai-fork", "0.1.0", {GROUP_LLM: {"openai": "emet_openai_fork:Model"}})
+
+#: A wake engine from another package whose descriptor names its version.
+VERSIONED_WAKE = Written("acme-wake", "1.2.0", {GROUP_WAKE: {"acme-wake": "a9_versioned_wake:VersionedWake"}})
+
+
+def versioned_wake(monkeypatch: pytest.MonkeyPatch, _: Path) -> None:
+    """The mock wake engine as `acme-wake`, describing itself as `acme-wake
+    1.2.0`, in a module discovery can import."""
+    from emet_sdk.types import WakeDescriptor
+
+    from emet_hal.mock import MockWake
+
+    class VersionedWake(MockWake):
+        engine = "acme-wake"
+
+        def describe(self) -> WakeDescriptor:
+            described = super().describe()
+            return WakeDescriptor(engine="acme-wake 1.2.0", phrases=described.phrases, healthy=described.healthy)
+
+    module = ModuleType("a9_versioned_wake")
+    module.VersionedWake = VersionedWake  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "a9_versioned_wake", module)
 
 
 def registry(*extra: metadata.Distribution) -> PluginRegistry:
@@ -853,6 +876,13 @@ CASES = [
     Case("talk-words-never-arrived", files=documents(body(models={
         "stt": {"provider": "mock", "params": {"cassette": "cassettes"}}}), soul(models=MOCKS), SPOKEN),
          setup=a_folder("cassettes")),
+    # 0.5.8 contract section 2: the wake line prints the plugin's
+    # `describe().engine`, which a plugin that reads its library's version
+    # fills as A1's sherpa-onnx plugin does.
+    Case("listen-wake-names-its-version", files=documents(body(wake={"engine": "acme-wake"})),
+         setup=versioned_wake, extra=(VERSIONED_WAKE,)),
+    Case("talk-wake-names-its-version", files=documents(body(wake={"engine": "acme-wake"}), soul(models=MOCKS)),
+         setup=versioned_wake, extra=(VERSIONED_WAKE,)),
 ]
 
 

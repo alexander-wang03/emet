@@ -11,8 +11,9 @@ run stopped hard keeps every record it had finished.
 
 **Numbers and verdicts only** (decision N138). A record never holds a word
 anybody said, a reply's text or any audio. The only free strings are the
-hosts each stage was set up with and the header's versions and platform,
-beside the vocabulary's own names. The file holds every figure of each
+hosts each stage was set up with, the header's versions and platform, and
+since 1.1 the sound cards' ids and their mixer controls as `amixer` prints
+them, beside the vocabulary's own names. The file holds every figure of each
 `--stats` line, and a few the console leaves out: each turn's outcome, its
 sentences and how many cleaning changed, what a stage on this body was
 handed, and a handover's heard audio when it was not cut short. Writing it
@@ -35,8 +36,20 @@ taken and none of its words. `CITATIONS.md` has the entry.
 kinds and values; a reader ignores a key it does not know, skips a kind it
 does not know, and refuses a format other than `FORMAT` or a major other
 than its own. `SCHEMA` is the JSON Schema of this major, draft 2020-12, with
-every key of the version required and others allowed, shipped inside the
-package beside this module.
+every key of 1.0 required, each key a minor version adds described but not
+required, since a file written by 1.0 is still of this major, and any other
+key allowed. It is shipped inside the package beside this module.
+
+**1.1** (0.5.8) adds three keys after 1.0's, and removes or renames none.
+A turn's `not_stated` names the stages run by a plugin from another package
+that names no address, which the line says `where it sends is not stated`
+of. The footer's `not_stated` sums what those stages were handed, and its
+`capture` holds each sound card's capture controls as the footer prints
+them, in the voice bank manifest's `capture_level` form. It is null where
+neither reading was taken (a replay, or a machine with no `amixer` or no
+card list) and an empty list where both were taken and no card has a
+capture control; the footer prints no capture line for either. The
+controls are the mixer's names and values, never a word anybody said.
 
 **The numbers' form.** Every `*_ms` is whole milliseconds, rounded as the
 console's `:.0f` rounds them, except the four `frame_*_ms`, which keep the
@@ -57,8 +70,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import IO, Any
 
-from emet_engine.board import BoardReading
-from emet_engine.metrics import Handover, Sent, SessionStats, TurnRecord
+from emet_engine.board import BoardReading, CaptureReading
+from emet_engine.metrics import Handed, Handover, Sent, SessionStats, TurnRecord
 from emet_engine.session import EngineError
 
 __all__ = [
@@ -78,7 +91,7 @@ __all__ = [
 FORMAT = "emet-events"
 
 #: Major and minor. A reader refuses a major other than its own.
-VERSION = "1.0"
+VERSION = "1.1"
 
 #: The JSON Schema every record of this major is checked against.
 SCHEMA = Path(__file__).resolve().parent / "schemas" / "events-1.schema.json"
@@ -170,6 +183,8 @@ def turn_record(record: TurnRecord, *, at_s: float) -> dict[str, Any]:
             value = _ms(value)
         elif item.name.endswith("_s"):
             value = _s(value)
+        elif isinstance(value, tuple):
+            value = list(value)
         out[item.name] = value
     return out
 
@@ -226,6 +241,36 @@ def _sent(entry: Sent) -> dict[str, Any]:
     return {"stage": entry.stage, "host": entry.host, "chars": int(entry.amount)}
 
 
+def _handed(entry: Handed) -> dict[str, Any]:
+    """What a stage whose plugin names no address was handed, as `_sent`
+    writes an entry, with no host."""
+    if entry.stage == "stt":
+        return {"stage": entry.stage, "audio_s": _s(entry.amount)}
+    return {"stage": entry.stage, "chars": int(entry.amount)}
+
+
+def _capture(
+    start: tuple[CaptureReading, ...] | None, end: tuple[CaptureReading, ...] | None
+) -> list[dict[str, Any]] | None:
+    """Each card's capture controls at the start and the end, paired as
+    `board.capture_lines` pairs them; None where neither reading was taken,
+    and an empty list where no card has a capture control."""
+    if start is None and end is None:
+        return None
+    before = {(r.card, r.name): r for r in start or ()}
+    after = {(r.card, r.name): r for r in end or ()}
+    out = []
+    for card, name in sorted(before.keys() | after.keys()):
+        a, b = before.get((card, name)), after.get((card, name))
+        out.append({
+            "card": card,
+            "id": name,
+            "start": a.controls if a is not None else None,
+            "end": b.controls if b is not None else None,
+        })
+    return out
+
+
 def _cleaned(stats: SessionStats) -> dict[str, Any] | None:
     cleaned = stats.cleaned_totals()
     if cleaned is None:
@@ -269,13 +314,17 @@ def footer_record(
     board_start: BoardReading | None,
     board_end: BoardReading | None,
     at_s: float,
+    capture_start: tuple[CaptureReading, ...] | None = None,
+    capture_end: tuple[CaptureReading, ...] | None = None,
 ) -> dict[str, Any]:
     """The record of the footer, from `frames` to `verdict`.
 
     `live` and the two board readings are what `SessionStats.report` and
-    `board.footer_lines` are given for the same footer. A key the footer
-    leaves out for this run is null: `overflows` and `clock` for a file, a
-    latency no turn measured.
+    `board.footer_lines` are given for the same footer, and the two capture
+    readings what `board.capture_lines` is given. A key the footer leaves
+    out for this run is null: `overflows` and `clock` for a file, a latency
+    no turn measured, `capture` for a replay. 1.0's keys come first, in
+    1.0's order, and 1.1's after them.
     """
     return {
         "kind": "footer",
@@ -308,6 +357,8 @@ def footer_record(
         "clock": _clock(stats) if live else None,
         "board": _board(board_start, board_end),
         "kept_up": stats.kept_up,
+        "not_stated": [_handed(entry) for entry in stats.handed_totals()],
+        "capture": _capture(capture_start, capture_end),
     }
 
 
@@ -368,9 +419,14 @@ class EventWriter:
         live: bool,
         board_start: BoardReading | None,
         board_end: BoardReading | None,
+        capture_start: tuple[CaptureReading, ...] | None = None,
+        capture_end: tuple[CaptureReading, ...] | None = None,
     ) -> None:
         """Write the footer's record."""
-        self._write(footer_record(stats, live=live, board_start=board_start, board_end=board_end, at_s=self._at()))
+        self._write(footer_record(
+            stats, live=live, board_start=board_start, board_end=board_end, at_s=self._at(),
+            capture_start=capture_start, capture_end=capture_end,
+        ))
 
     def close(self) -> None:
         """Close the file. A second call does nothing."""

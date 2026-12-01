@@ -37,7 +37,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-__all__ = ["OUTCOMES", "STAGES", "Handover", "Sent", "SessionStats", "Spread", "Stopwatch", "Tokens", "TurnRecord"]
+__all__ = [
+    "NOT_STATED",
+    "OUTCOMES",
+    "STAGES",
+    "STAGE_NAMES",
+    "Handed",
+    "Handover",
+    "Sent",
+    "SessionStats",
+    "Spread",
+    "Stopwatch",
+    "Tokens",
+    "TurnRecord",
+]
 
 #: How many per-frame timings to keep for percentiles. Ten minutes at 80 ms
 #: frames is 7500, so this holds a whole soak run; a robot left on for a week
@@ -128,6 +141,15 @@ OUTCOMES = (
 #: per-turn line and the footer name them.
 STAGES = ("stt", "llm", "voice")
 
+#: Each stage as the per-turn line and the footer name it when its plugin
+#: does not say where it sends.
+STAGE_NAMES = {"stt": "the transcriber", "llm": "the language model", "voice": "the voice"}
+
+#: What the per-turn line and the footer say of a stage whose plugin comes
+#: from another package and names no address: the boot line's own words
+#: (`cli.place_line`), since the engine cannot tell whether it sent anything.
+NOT_STATED = "where it sends is not stated"
+
 
 def _on_this_machine(host: str) -> bool:
     """Whether a stage's host is the machine the engine runs on.
@@ -166,6 +188,21 @@ class Sent(NamedTuple):
         if self.stage == "stt":
             return f"{self.amount:.1f} s of audio to {self.host}"
         return f"{self.amount:.0f} characters to {self.host}"
+
+
+class Handed(NamedTuple):
+    """What one turn, or a run's turns, handed to a stage whose plugin
+    names no address: seconds of audio for the transcriber, characters for
+    the language model and the voice. Whether any of it left the body is
+    not known."""
+
+    stage: str
+    amount: float
+
+    def text(self) -> str:
+        """`2071 characters to the language model, where it sends is not stated`."""
+        what = f"{self.amount:.1f} s of audio" if self.stage == "stt" else f"{self.amount:.0f} characters"
+        return f"{what} to {STAGE_NAMES[self.stage]}, {NOT_STATED}"
 
 
 class Spread(NamedTuple):
@@ -210,6 +247,16 @@ def _whole_terms(total: float, terms: Sequence[float]) -> list[int]:
     for i in by_remainder[:short]:
         floors[i] += 1
     return floors
+
+
+def _stages(value: object) -> tuple[str, ...]:
+    """Some stage names as a tuple in `STAGES` order, each once; a name
+    outside `STAGES` raises `ValueError` where it is set."""
+    names = (value,) if isinstance(value, str) else tuple(value)  # type: ignore[arg-type]
+    unknown = [name for name in names if name not in STAGES]
+    if unknown:
+        raise ValueError(f"unknown stage {unknown[0]!r}. A stage is one of {', '.join(STAGES)}.")
+    return tuple(stage for stage in STAGES if stage in names)
 
 
 def _total(counts: Sequence[int]) -> int | None:
@@ -295,6 +342,14 @@ class TurnRecord:
     #: changed or emptied.
     sentences: int = 0
     cleaned: int = 0
+    #: The stages, of `STAGES` and in its order, run by a plugin from
+    #: another package that names no address, whose boot line says `where
+    #: it sends is not stated` (0.5.7's L78, answered yes as D27). What such
+    #: a stage was handed is left out of what was sent, as a stage on the
+    #: body is, and the line says it is not stated where it went.
+    #: `SessionStats.record_turn` sets it from what the program found at
+    #: boot.
+    not_stated: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if isinstance(self.turn, bool) or not isinstance(self.turn, int) or self.turn < 1:
@@ -305,6 +360,8 @@ class TurnRecord:
         # wherever it is set, construction included.
         if name == "outcome" and value not in OUTCOMES:
             raise ValueError(f"unknown turn outcome {value!r}. A turn's outcome is one of {', '.join(OUTCOMES)}.")
+        if name == "not_stated":
+            value = _stages(value)
         object.__setattr__(self, name, value)
 
     @property
@@ -343,6 +400,17 @@ class TurnRecord:
             if host is not None and amount > 0 and not _on_this_machine(host)
         ]
 
+    def handed(self) -> list[Handed]:
+        """What this turn handed to each stage whose plugin names no
+        address (`not_stated`), a stage handed nothing left out."""
+        amounts = {"stt": self.stt_audio_s, "llm": self.llm_chars, "voice": self.voice_chars}
+        hosts = {"stt": self.stt_host, "llm": self.llm_host, "voice": self.voice_host}
+        return [
+            Handed(stage, amounts[stage])
+            for stage in self.not_stated
+            if hosts[stage] is None and amounts[stage] > 0
+        ]
+
     def line(self) -> str | None:
         """The per-turn line under `--stats`, with no indent, or None for a
         turn that ran no stage and made no sound.
@@ -355,6 +423,10 @@ class TurnRecord:
         (`_whole_terms`), so a term can read 1 ms off the events file's
         figure. The line holds no `lag` or `cut`, so the readers of the line
         under each wake pass over it.
+
+        A stage whose plugin names no address follows what was sent, as
+        `2071 characters to the language model, where it sends is not
+        stated`, and the line then never says nothing left the body.
         """
         if not self.ran_a_stage and self.voice_first_ms is None:
             return None
@@ -363,7 +435,12 @@ class TurnRecord:
         if tokens is not None:
             parts.append(tokens)
         sent = self.sent()
-        parts.append("sent " + ", ".join(entry.text() for entry in sent) if sent else "nothing left the body")
+        handed = self.handed()
+        if sent:
+            parts.append("sent " + ", ".join(entry.text() for entry in sent))
+        parts.extend(entry.text() for entry in handed)
+        if not sent and not handed:
+            parts.append("nothing left the body")
         return "; ".join(parts)
 
     def _gap_text(self) -> str:
@@ -460,6 +537,13 @@ class SessionStats:
     #: cleaned lines are their sums.
     turn_records: list[TurnRecord] = field(default_factory=list)
 
+    #: The stages run by a plugin from another package that names no
+    #: address, as the boot's provider lines found them. `emet-listen` and
+    #: `emet-talk` set it once the providers have started
+    #: (`cli.not_stated_stages`), and `record_turn` copies it onto each
+    #: turn's record.
+    not_stated: tuple[str, ...] = ()
+
     _samples: deque[float] = field(default_factory=lambda: deque(maxlen=SAMPLE_CAP))
     #: Set by the first frame, so that loading the acoustic model and opening
     #: the card are left out. What remains is the card's clock against the
@@ -497,6 +581,10 @@ class SessionStats:
         self.sentences_lost += lost
 
     def record_turn(self, record: TurnRecord) -> None:
+        """Keep a turn's record, marked with the stages whose plugin names
+        no address."""
+        if self.not_stated:
+            record.not_stated = (*record.not_stated, *self.not_stated)
         self.turn_records.append(record)
 
     # ------------------------------------------------------- the turns' sums
@@ -530,6 +618,15 @@ class SessionStats:
         ordered = sorted(totals.items(), key=lambda item: STAGES.index(item[0][0]))
         return [Sent(stage, host, amount) for (stage, host), amount in ordered]
 
+    def handed_totals(self) -> list[Handed]:
+        """What the run handed to each stage whose plugin names no address,
+        summed per stage in `STAGES` order."""
+        totals: dict[str, float] = {}
+        for record in self.turn_records:
+            for entry in record.handed():
+                totals[entry.stage] = totals.get(entry.stage, 0) + entry.amount
+        return [Handed(stage, totals[stage]) for stage in STAGES if stage in totals]
+
     @property
     def ran_a_stage(self) -> bool:
         """Whether any turn ran the transcriber, the model or the voice."""
@@ -549,7 +646,9 @@ class SessionStats:
 
         Each prints only when it has something to say, so a run that ran no
         provider stage prints the footer it printed before the records
-        existed. None of them starts with `name cut`, which is how the
+        existed. A run that handed something to a stage whose plugin names
+        no address has a second `sent` line saying so, and no `nothing left
+        the body`. None of them starts with `name cut`, which is how the
         readers outside the repository tell the footer's line from the line
         under each wake.
         """
@@ -571,10 +670,14 @@ class SessionStats:
             )
         if self.ran_a_stage:
             sent = self.sent_totals()
-            lines.append(
-                f"  sent          {', '.join(entry.text() for entry in sent)}   (what the turns sent off the body)"
-                if sent else "  sent          nothing left the body"
-            )
+            handed = self.handed_totals()
+            if sent:
+                lines.append(f"  sent          {', '.join(entry.text() for entry in sent)}   (what the turns sent off the body)")
+            if handed:
+                # A second `sent` line, for what may or may not have left.
+                lines.append(f"  sent          {'; '.join(entry.text() for entry in handed)}")
+            if not sent and not handed:
+                lines.append("  sent          nothing left the body")
         cleaned = self.cleaned_totals()
         if cleaned is not None:
             lines.append(f"  cleaned       {cleaned[0]} of {cleaned[1]} sentence(s) changed before the voice")
@@ -663,6 +766,7 @@ class SessionStats:
         be inventing a measurement.
 
         `board` is the board's lines from `emet_engine.board.footer_lines`,
+        then the capture lines from `emet_engine.board.capture_lines`,
         printed above the verdict: a throttled board or a busy one is the
         first explanation for a run that did not keep up, and the verdict
         stays the report's last line, where `body_log_check.py` ends its

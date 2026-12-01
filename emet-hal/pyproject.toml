@@ -18,6 +18,11 @@ dependencies = ["emet-sdk>=0.5.7"]
 # The shipped wake engine. Optional because a body that never wakes (a test
 # rig, a CI run resolving chains) should not pull an acoustic model down.
 wake = ["pocketsphinx>=5.0"]
+# The opt-in wake engine, sherpa-onnx keyword spotting, pinned to the
+# version measured (WK1). It needs a keyword model the owner downloads
+# once; see the README. Its Linux wheel carries alsa-lib (LGPL-2.1),
+# recorded in tools/licences.json (0.5.8-D4).
+sherpa = ["sherpa-onnx==2.0.3"]
 # Microphone and speaker. Optional for the same reason, and because on Linux
 # it needs the system PortAudio (`apt install libportaudio2`) that a headless
 # build has no use for.
@@ -48,6 +53,7 @@ dev = ["pytest>=9.2.0"]
 
 [project.entry-points."emet.wake"]
 "pocketsphinx" = "emet_hal.pocketsphinx_wake:PocketSphinxWake"
+"sherpa-onnx" = "emet_hal.sherpa_onnx_wake:SherpaOnnxWake"
 "mock" = "emet_hal.mock:MockWake"
 
 [project.entry-points."emet.locomotion"]

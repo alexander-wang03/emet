@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1342,18 +1343,18 @@ def test_a_commit_only_a_pull_request_holds_is_refused(tmp_path, laptop, monkeyp
 
     def g(*args: str, cwd: Path = up) -> str:
         return subprocess.run([git, *args], cwd=cwd, check=True, capture_output=True,
-                              text=True).stdout.strip()
+                              text=True, timeout=60).stdout.strip()
 
     def commit(text: str, parents: list[str]) -> str:
         # Bytes in, so no platform turns a line feed into CR LF on the way.
         blob = subprocess.run([git, "hash-object", "-w", "--stdin"], cwd=up, input=text.encode(), check=True,
-                              capture_output=True).stdout.decode().strip()
+                              capture_output=True, timeout=60).stdout.decode().strip()
         tree = subprocess.run([git, "mktree"], cwd=up, input=f"100644 blob {blob}\ta.txt\n".encode(), check=True,
-                              capture_output=True).stdout.decode().strip()
+                              capture_output=True, timeout=60).stdout.decode().strip()
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                    GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
         return subprocess.run([git, "commit-tree", tree, "-m", text, *[a for p in parents for a in ("-p", p)]],
-                              cwd=up, env=env, check=True, capture_output=True, text=True).stdout.strip()
+                              cwd=up, env=env, check=True, capture_output=True, text=True, timeout=60).stdout.strip()
 
     up.mkdir()
     g("init", "-q", "--bare", str(up), cwd=tmp_path)
@@ -1378,6 +1379,9 @@ def test_a_commit_only_a_pull_request_holds_is_refused(tmp_path, laptop, monkeyp
             assert (home / "emet-ci" / "emet" / "a.txt").read_text() == "main\n"
         else:
             assert "pull requests are not run on the body" in step.reason
+    # G3-tests-4: the fetch prunes, so the stale pull request ref is gone
+    # from the clone, and no later step can read it as a branch.
+    assert g("for-each-ref", "refs/remotes/origin/pull", cwd=clone) == ""
 
 
 def test_a_pushed_commit_is_fetched_into_the_runners_own_clone(tmp_path, laptop):
@@ -1460,6 +1464,17 @@ def test_a_run_typed_at_a_prompt_takes_its_command_from_the_prompt():
     rows = {r["flag"]: r for r in run.flag_table(run.logged_runs(log, "y.log"))}
     assert rows["--transcribe"]["live"] == "2026-09-10"
     assert rows["a plain run"]["live"] is None
+
+
+@pytest.mark.parametrize("engine", ["pocketsphinx", "sherpa-onnx 2.0.3", "acme-wake 1.2.0"])
+def test_the_wake_line_names_the_source_whatever_words_name_the_engine(engine):
+    """emet-talk's wake line is read for its source when the engine names its version too (0.5.8, A9 F1)."""
+    log = "".join(
+        session("2026-12-01 10:00:00", "emet-talk m s", [
+            "Emet is listening for 'hey emet'", f"  wake     {engine} on {source}, 16000 Hz", "  words    mock",
+            "", "stopped. 0 exchange(s)."])
+        for source in ("wav", "microphone"))
+    assert [found.replay for found in run.logged_runs(log, "z.log")] == [True, False]
 
 
 def test_the_0_5_4_logs_dates_are_the_pr_bodys():
@@ -1714,6 +1729,20 @@ def test_the_install_line_holds_the_provider_extras_and_piper(tmp_path, laptop):
     assert "-e 'emet-providers[dev,deepgram,anthropic,openai,piper]'" in sent[0]
     assert [re.sub(r"RUN=\S+", "", text) for text in sent][0] == re.sub(r"RUN=\S+", "", sent[1]), \
         "the same install, so the same key, whichever voice"
+
+
+def test_the_install_line_holds_every_extra_emet_hal_declares():
+    """critic-2: the release sitting's 3 m wakes on sherpa-onnx (0.5.8-D1 (c))
+    and the linux-aarch64 sherpa goldens need its library on the body, and
+    an extra the line leaves out is installed by none of the runner, the
+    nightly (whose line a test holds to this one) and the release sitting's
+    reinstall. The line is in the install's key, so adding one installs
+    again."""
+    hal = tomllib.loads((RUN_PY.parents[2] / "emet-hal" / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = set(hal["project"]["optional-dependencies"])
+    assert "sherpa" in declared
+    hal_line = next(e for e in run.INSTALL if e.startswith("emet-hal["))
+    assert set(hal_line.removeprefix("emet-hal[").removesuffix("]").split(",")) == declared, hal_line
 
 
 def test_no_new_step_can_reach_a_vendor(tmp_path, laptop):
@@ -1983,11 +2012,27 @@ def test_the_runners_pip_is_held_at_26_2_or_later():
     assert name == "pip" and tuple(int(part) for part in version.split(".")) >= (26, 2)
 
 
+def test_the_runners_pip_is_pinned_by_both_its_files_hashes():
+    """pip upgrades itself from a requirements line holding RUNNER_PIP and
+    the sha256 of each of its files on PyPI, the wheel and the sdist (ledger
+    L34 F2), with `--require-hashes`, so a file with other bytes is refused."""
+    assert run.pip_pin() == " ".join([run.RUNNER_PIP, *(f"--hash={h}" for h in run.RUNNER_PIP_HASHES)])
+    assert len(run.RUNNER_PIP_HASHES) == 2 and len(set(run.RUNNER_PIP_HASHES)) == 2
+    for digest in run.RUNNER_PIP_HASHES:
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest), digest
+    script = run.pip_installs('"$PY"', '"$RUN/install.txt"', run.INSTALL)
+    upgrade, install = [line for line in script.splitlines() if " -m pip install " in line]
+    assert "--require-hashes --upgrade -r \"$RUN/pip-pin.txt\"" in upgrade
+    assert run.RUNNER_PIP not in upgrade, "the pin reaches pip through the hashed file alone"
+    assert f"printf '%s\\n' {shlex.quote(run.pip_pin())} > \"$RUN/pip-pin.txt\"" in script.splitlines()
+    assert install.split(" >> ")[0].endswith(" ".join(f"-e {shlex.quote(e)}" for e in run.INSTALL))
+
+
 def test_the_install_upgrades_pip_first_and_a_new_pin_installs_again(tmp_path, laptop, monkeypatch):
     """The install step's script through bash, with a runner's Python that
-    writes down what it is asked: pip is upgraded to RUNNER_PIP before the
-    install line, the pip it then has is recorded, and the same tree with a
-    new pin gives a new key, so it installs again."""
+    writes down what it is asked: pip is upgraded to RUNNER_PIP from its
+    hashed pin before the install line, the pip it then has is recorded, and
+    the same tree with a new pin gives a new key, so it installs again."""
     home = tmp_path / "home"
     tree = home / "emet-ci" / "emet"
     for package in run.PACKAGES:
@@ -2007,7 +2052,10 @@ def test_the_install_upgrades_pip_first_and_a_new_pin_installs_again(tmp_path, l
     assert step.status == "passed", step.reason
     asked = log.read_text(encoding="utf-8").splitlines()
     installs = [line for line in asked if line.startswith("-m pip install")]
-    assert installs[0] == f"-m pip install --disable-pip-version-check -q --upgrade {run.RUNNER_PIP}"
+    pinned = home / "emet-ci" / "runs" / runner.stamp / "pip-pin.txt"
+    assert installs[0] == ("-m pip install --disable-pip-version-check -q --require-hashes --upgrade "
+                           f"-r {shell_home(home)}/emet-ci/runs/{runner.stamp}/pip-pin.txt")
+    assert pinned.read_text(encoding="utf-8") == run.pip_pin() + "\n"
     assert installs[1].startswith("-m pip install --disable-pip-version-check -q -e emet-sdk[dev]")
     assert step.details["pip"] == "26.2" and step.reason.endswith("; pip 26.2")
     first = step.details["key"]
@@ -2017,7 +2065,7 @@ def test_the_install_upgrades_pip_first_and_a_new_pin_installs_again(tmp_path, l
     monkeypatch.setattr(run, "RUNNER_PIP", "pip==26.3")
     again = runner.install()
     assert again.details["key"] != first and again.reason.startswith("installed")
-    assert "--upgrade pip==26.3" in log.read_text(encoding="utf-8")
+    assert pinned.read_text(encoding="utf-8").startswith("pip==26.3 --hash=sha256:")
 
 
 def test_a_pip_that_will_not_upgrade_fails_the_install_naming_it(tmp_path, laptop):

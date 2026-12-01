@@ -27,7 +27,7 @@ if str(TOOLS) not in sys.path:
 
 import api_diff  # noqa: E402  a tool, imported by its bare name from tools/
 import check_health  # noqa: E402  a tool, imported by its bare name from tools/
-from check_health import COMPLEXITY_OVER, MEASURES, PACKAGES, SDK_LINE_CAP  # noqa: E402  a tool, imported by its bare name from tools/
+from check_health import COMPLEXITY_OVER, MEASURES, NO_TIMEOUT, PACKAGES, REPOSITORY, SDK_LINE_CAP  # noqa: E402  a tool, imported by its bare name from tools/
 
 DAY_ONE = ("2026-01-01", "aaaaaaa")
 DAY_TWO = ("2026-02-02", "bbbbbbb")
@@ -192,7 +192,8 @@ def test_update_writes_a_missing_budget_from_the_measurement(tree, capsys):
     assert code == 0, out
     assert "wrote health_budget.json from this measurement (2026-01-01, aaaaaaa)" in out
     held = budgets(tree)
-    assert list(held) == list(PACKAGES)
+    assert list(held) == [*PACKAGES, REPOSITORY]
+    assert held[REPOSITORY] == {NO_TIMEOUT: {"budget": 0, "date": "2026-01-01", "commit": "aaaaaaa"}}
     assert held["emet_providers"]["highest_complexity"] == {"budget": 13, "date": "2026-01-01", "commit": "aaaaaaa"}
     assert held["emet_providers"]["over_complexity"]["budget"] == 1
     assert held["emet_hal"]["over_complexity"]["budget"] == 0
@@ -324,8 +325,8 @@ def test_a_budget_counted_by_another_vulture_is_said_and_not_lowered_from(tree, 
     run(tree, capsys, update=True, vulture=fake_vulture(tmp_path, FINDINGS))
     path = tree / "tools/health_budget.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    for entries in data["budgets"].values():
-        entries["unused_names"]["tool"] = "vulture 2.16"
+    for package in PACKAGES:
+        data["budgets"][package]["unused_names"]["tool"] = "vulture 2.16"
     path.write_text(check_health.budget_text(data), encoding="utf-8")
     before = path.read_bytes()
 
@@ -375,7 +376,7 @@ FINDINGS = [
 def test_vulture_absent_is_not_run_and_never_zero(tree, tmp_path, capsys):
     measured = check_health.measure(tree, None)
     assert not measured.unused.ran
-    assert all(numbers["unused_names"] is None for numbers in measured.numbers.values())
+    assert all(measured.numbers[package]["unused_names"] is None for package in PACKAGES)
 
     # Seeded with vulture there: two packages hold a number above zero.
     run(tree, capsys, update=True, vulture=fake_vulture(tmp_path, FINDINGS))
@@ -403,7 +404,7 @@ def test_vulture_is_counted_by_package_from_the_budgets_confidence(tree, tmp_pat
     # Run once over the four packages, from the confidence the report lists.
     assert vulture_args(tmp_path) == [*PACKAGES.values(), "--min-confidence",
                                       str(check_health.VULTURE_LIST_CONFIDENCE)]
-    counts = {package: numbers["unused_names"] for package, numbers in measured.numbers.items()}
+    counts = {package: measured.numbers[package]["unused_names"] for package in PACKAGES}
     assert counts == {"emet_sdk": 0, "emet_hal": 2, "emet_providers": 0, "emet_engine": 1}
 
     code, out = run(tree, capsys, update=True, vulture=command)
@@ -599,6 +600,101 @@ def test_a_file_that_does_not_parse_is_said_and_the_rest_is_measured(tree, capsy
 
 
 # --------------------------------------------------------------------------
+# K4: the calls that start a process with no timeout
+# --------------------------------------------------------------------------
+
+
+def test_a_call_with_no_timeout_is_counted_by_the_docstrings_rule():
+    found = check_health.untimed_calls(textwrap.dedent("""\
+        import subprocess
+        import subprocess as sp
+        from subprocess import Popen as P, check_output, run
+
+        subprocess.run(["git"])                              # counted
+        subprocess.run(["git"], timeout=60)
+        subprocess.run(["git"], timeout=None)                # counted: None is no limit
+        subprocess.check_call(["git"], timeout=limit)        # a name: it may hold a limit
+        sp.call(["git"])                                     # counted, through the alias
+        run(["git"], check=True)                             # counted, imported by name
+        check_output(["git"], **how)                         # a spread may name one
+        P(["git"])                                           # counted: Popen takes none
+        subprocess.Popen(["git"], **how)                     # counted, spread or not
+        subprocess.CompletedProcess(["git"], 0)              # starts nothing
+        subprocess.TimeoutExpired
+        self.run(["git"])                                    # not subprocess's
+
+        def later():
+            import subprocess as late
+            return late.check_output(["git"])                # counted, imported where it is used
+        """))
+    assert found == [(5, "subprocess.run"), (7, "subprocess.run"), (9, "sp.call"), (10, "run"), (12, "P"),
+                     (13, "subprocess.Popen"), (20, "late.check_output")]
+    # A `run` that is not subprocess's, in a file that never names the module.
+    assert check_health.untimed_calls("from runner import run\nrun(['git'])\n") == []
+
+
+def test_the_count_reads_the_packages_folders_and_tools_and_no_venv(tree, capsys):
+    """Source, tests and examples of each package, and `tools/` with its
+    tests; never a venv, by name or by its `pyvenv.cfg`, a cache, or a
+    folder outside the five."""
+    call = "import subprocess\n\nsubprocess.run(['git'])\n"
+    for counted in ("tools/release.py", "tools/tests/test_release.py", "emet-hal/tests/test_drive.py",
+                    "emet-sdk/examples/make.py", "emet-engine/emet_engine/loop_helpers.py"):
+        write(tree, counted, call)
+    for skipped in ("tools/.venv/Lib/site-packages/pip/x.py", "tools/scratch/lib/y.py",
+                    "emet-hal/emet_hal/__pycache__/z.py", "tools/mutants/tools/release.py",
+                    "elsewhere/other.py", "emet-sdk/emet_sdk/notes.txt"):
+        write(tree, skipped, call)
+    write(tree, "tools/scratch/pyvenv.cfg", "home = /usr/bin\n")
+    measured = check_health.measure(tree, None)
+    assert [(path, line) for path, line, _ in measured.untimed] == [
+        ("emet-engine/emet_engine/loop_helpers.py", 3), ("emet-hal/tests/test_drive.py", 3),
+        ("emet-sdk/examples/make.py", 3), ("tools/release.py", 3), ("tools/tests/test_release.py", 3)]
+    assert measured.numbers[REPOSITORY] == {NO_TIMEOUT: 5}
+    code, out = run(tree, capsys)
+    assert ("calls that start a process with no timeout (K4): 5. A child that never ends holds each run, call, "
+            "check_call and check_output here forever; Popen takes no timeout, so each is counted") in out
+    assert "  tools/tests/test_release.py:3: subprocess.run" in out
+    assert "  repository" in out and "calls with no timeout, in emet-sdk/ emet-hal/" in out
+
+
+def test_the_count_is_budgeted_and_a_rise_is_a_warning_that_update_never_lowers_into(tree, capsys):
+    run(tree, capsys, update=True)
+    assert budgets(tree)[REPOSITORY][NO_TIMEOUT]["budget"] == 0
+    write(tree, "tools/release.py", "import subprocess\n\nsubprocess.run(['gh', 'pr', 'merge'])\n")
+
+    code, out = run(tree, capsys, when=DAY_TWO, update=True)
+    assert code == 0
+    assert ("  ! repository subprocess_without_timeout rose: 1 against a budget of 0. --update never raises a "
+            "number, so the budget stays") in out
+    assert "  tools/release.py:3: subprocess.run" in out
+    assert budgets(tree)[REPOSITORY][NO_TIMEOUT] == {"budget": 0, "date": "2026-01-01", "commit": "aaaaaaa"}
+    code, out = run(tree, capsys, strict=True)
+    assert code == 1 and "  x repository subprocess_without_timeout rose: 1 against a budget of 0" in out
+
+    # A limit given brings it back; a budget set higher by hand falls to the count.
+    write(tree, "tools/release.py", "import subprocess\n\nsubprocess.run(['gh', 'pr', 'merge'], timeout=60)\n")
+    path = tree / "tools/health_budget.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["budgets"][REPOSITORY][NO_TIMEOUT]["budget"] = 3
+    path.write_text(check_health.budget_text(data), encoding="utf-8")
+    code, out = run(tree, capsys, when=DAY_TWO)
+    assert '  repository: "subprocess_without_timeout": {"budget": 0, "date": "2026-02-02"' in out
+    code, out = run(tree, capsys, when=DAY_TWO, update=True)
+    assert "repository subprocess_without_timeout: lowered from 3 to 0" in out
+    assert budgets(tree)[REPOSITORY][NO_TIMEOUT] == {"budget": 0, "date": "2026-02-02", "commit": "bbbbbbb"}
+
+
+def test_a_file_that_does_not_parse_is_said_once_whichever_count_reads_it(tree, capsys):
+    write(tree, "emet-hal/emet_hal/broken.py", "import subprocess\ndef (:\n")
+    write(tree, "tools/broken_tool.py", "import subprocess\ndef (:\n")
+    measured = check_health.measure(tree, None)
+    assert [line.split(":")[0] for line in measured.unparsed] == ["emet-hal/emet_hal/broken.py",
+                                                                  "tools/broken_tool.py"]
+    assert measured.numbers[REPOSITORY] == {NO_TIMEOUT: 0}
+
+
+# --------------------------------------------------------------------------
 # The command, as `tools/ci.py` calls it
 # --------------------------------------------------------------------------
 
@@ -668,14 +764,15 @@ def test_the_real_budget_holds_every_number_with_its_date_and_commit():
     assert data["format"] == check_health.BUDGET_FORMAT
     assert data["complexity_over"] == COMPLEXITY_OVER
     assert data["vulture_min_confidence"] == check_health.VULTURE_BUDGET_CONFIDENCE
-    assert list(data["budgets"]) == list(PACKAGES)
+    assert list(data["budgets"]) == [*PACKAGES, REPOSITORY]
     for package, entries in data["budgets"].items():
-        assert list(entries) == list(MEASURES), package
+        assert list(entries) == (list(MEASURES) if package in PACKAGES else [NO_TIMEOUT]), package
         for name, entry in entries.items():
             assert isinstance(entry["budget"], int), (package, name)
             assert len(entry["date"]) == 10 and entry["date"][4] == "-", (package, name)
             assert entry["commit"] and entry["commit"] != "unknown", (package, name)
-        assert entries["unused_names"]["tool"].startswith("vulture "), package
+        if package in PACKAGES:
+            assert entries["unused_names"]["tool"].startswith("vulture "), package
     assert check_health.budget_text(data) == path.read_text(encoding="utf-8")
 
 

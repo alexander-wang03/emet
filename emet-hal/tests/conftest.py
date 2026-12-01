@@ -7,9 +7,30 @@ that opens a sound device stream, save in `test_audio_virtual.py`, which
 plays into the virtual card in the `sound` job alone, and a test that
 connects off this machine. Device queries, such as listing what PortAudio
 sees, pass.
+
+**No real keyword model.** The sherpa-onnx wake engine looks for its model
+in `$XDG_DATA_HOME/emet/wake` and `/etc/emet/wake`. A developer who fetched
+the model would otherwise make a "no model" test find it and fail, as the
+Pi's Piper voice once did to a provider test (2026-09-24); every test that
+starts the plugin hands it a fake library, so none loads the model. Both
+places point into each test's own folder.
 """
 
 from __future__ import annotations
+
+import pytest
+
+
+# ------------------------------------------------------- the model guard
+
+
+@pytest.fixture(autouse=True)
+def no_developer_keyword_models(monkeypatch, tmp_path):
+    """Both places the keyword model is looked for are inside the test's own folder."""
+    from emet_hal import sherpa_onnx_wake
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "user-data"))
+    monkeypatch.setattr(sherpa_onnx_wake, "SYSTEM_MODELS", tmp_path / "machine-models")
 
 
 # --------------------------------------------------------- the hardware guard

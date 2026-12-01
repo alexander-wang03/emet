@@ -44,7 +44,7 @@ tools/plan_file.py::_ledger
 tools/plan_file.py::_flag_gaps
 tools/plan_file.py::_second_headings
 
-# The audit's evidence rules, E1 to E5 of the 0.5.6 contract's section 4, each refuse a merge.
+# The audit's evidence rules, E1 to E5 of the 0.5.6 contract's section 4, and the entry's closing line, each refuse a merge.
 tools/release_audit.py::Audit.evidence
 tools/release_audit.py::Audit.plan
 tools/release_audit.py::Audit.stages
@@ -66,6 +66,7 @@ tools/release_audit.py::body_flag_rows
 tools/release_audit.py::_flag_key
 tools/release_audit.py::_numbers
 tools/release_audit.py::_paged
+tools/release_audit.py::closing_paragraph
 
 # The release check's floors hold one version in four packages and every first-party requirement at it.
 tools/release_check.py::declared_versions

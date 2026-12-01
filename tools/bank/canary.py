@@ -624,6 +624,16 @@ def vendor_says(vendor: str, model: str, body: Any) -> tuple[str, str | None, bo
     listed = [m for kind in ("stt", "tts") for m in body.get(kind) or [] if isinstance(m, dict)]
     if any(m.get("canonical_name") == model for m in listed):
         return "listed, and Deepgram states no retirement date", None, True
+    # A transcription model is requested by its architecture and listed under
+    # a longer name: `model=nova-3` is served as `nova-3-general`, whose row
+    # carries `architecture: nova-3` (List Models read 2026-12-01: 549 stt
+    # rows, none named `nova-3`, while the same day's live turn with
+    # `model=nova-3` answered from version 2025-04-17.21547).
+    served = sorted({str(m.get("canonical_name")) for m in body.get("stt") or []
+                     if isinstance(m, dict) and m.get("architecture") == model})
+    if served:
+        names = ", ".join(served[:3]) + (f" and {len(served) - 3} more" if len(served) > 3 else "")
+        return f"listed as {names}, and Deepgram states no retirement date", None, True
     return f"not listed among Deepgram's {len(listed)} models", None, False
 
 

@@ -1,6 +1,6 @@
 {
   "format": "emet-generated-sets/1",
-  "note": "One rule makes both sets (tools/bank/generate.py, plan). The lists give voices x conditions x parts recordings; part k holds every phrase whose number, counted through phrases.json from 0, is k modulo parts. A take's speaking rate is length_scales[(phrase + voice + condition) modulo their count], Piper's phoneme length, so above 1 is slower. full is every recording. small is one recording a condition: condition j takes part j modulo parts from voice j modulo the voices, so with as many parts as conditions it says every phrase once, and each of its recordings is one of full's, byte for byte. version is the bank's date and every manifest's recorded date, fixed here so a rebuild on another day writes the same files.",
+  "note": "One rule makes both sets (tools/bank/generate.py, plan). The lists give voices x conditions x parts recordings; part k holds every phrase whose number, counted through phrases.json from 0, is k modulo parts. A take's speaking rate is length_scales[(phrase + voice + condition) modulo their count], Piper's phoneme length, so above 1 is slower. full is every recording. small is one recording a condition: condition j takes part j modulo parts from voice j modulo the voices, so with as many parts as conditions it says every phrase once, and each of its recordings is one of full's, byte for byte. version is the bank's date and every manifest's recorded date, fixed here so a rebuild on another day writes the same files. A set that names its own phrases (nearmiss, WK2's near misses of the wake phrase, written by tools/bank/nearmiss.py) says that list in place of phrases.json, so it moves no recording of small or full; it may give its own parts and version, and its recordings are named gen-<set>-...",
   "version": "2026-11-26",
   "seed": 56,
   "parts": 5,
@@ -9,6 +9,8 @@
   "sentence_silence_s": 0.2,
   "sets": {
     "small": {"rule": "one-a-condition", "for": "every pull request"},
-    "full": {"rule": "every-cell", "for": "the weekly run"}
+    "full": {"rule": "every-cell", "for": "the weekly run"},
+    "nearmiss": {"rule": "every-cell", "phrases": "nearmiss.json", "parts": 1, "version": "2026-12-01",
+                 "for": "WK2's near-miss check: every near miss of the wake phrase in every voice and condition, replayed through each wake engine by hand"}
   }
 }

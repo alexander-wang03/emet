@@ -235,3 +235,233 @@ def test_no_load_average_when_the_platform_cannot_give_one(monkeypatch):
 def test_the_load_average_is_the_three_figures(monkeypatch):
     monkeypatch.setattr(os, "getloadavg", lambda: (0.5, 0.25, 0.125), raising=False)
     assert board.load_average() == (0.5, 0.25, 0.125)
+
+
+# ------------------------------------------------------------ the capture controls
+
+#: What the reference body printed on 2026-12-01: `/proc/asound/cards`, and
+#: `amixer -c N scontents` for its speaker (card 2) and its microphone
+#: (card 3). The two HDMI cards print nothing and exit 0.
+CARDS = (
+    " 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0\n"
+    "                      vc4-hdmi-0\n"
+    " 1 [vc4hdmi1       ]: vc4-hdmi - vc4-hdmi-1\n"
+    "                      vc4-hdmi-1\n"
+    " 2 [UACDemoV10     ]: USB-Audio - UACDemoV1.0\n"
+    "                      Jieli Technology UACDemoV1.0 at usb-xhci-hcd.1-1, full speed\n"
+    " 3 [Device         ]: USB-Audio - USB PnP Sound Device\n"
+    "                      C-Media Electronics Inc. USB PnP Sound Device at usb-xhci-hcd.0-1, full speed\n"
+)
+SPEAKER = (
+    "Simple mixer control 'PCM',0\n"
+    "  Capabilities: pvolume pswitch pswitch-joined\n"
+    "  Playback channels: Front Left - Front Right\n"
+    "  Limits: Playback 0 - 147\n"
+    "  Mono:\n"
+    "  Front Left: Playback 147 [100%] [-0.94dB] [on]\n"
+    "  Front Right: Playback 147 [100%] [-0.94dB] [on]\n"
+)
+MIC = (
+    "Simple mixer control 'Mic',0\n"
+    "  Capabilities: cvolume cvolume-joined cswitch cswitch-joined\n"
+    "  Capture channels: Mono\n"
+    "  Limits: Capture 0 - 16\n"
+    "  Mono: Capture 16 [100%] [23.81dB] [on]\n"
+    "Simple mixer control 'Auto Gain Control',0\n"
+    "  Capabilities: pswitch pswitch-joined\n"
+    "  Playback channels: Mono\n"
+    "  Mono: Playback [on]\n"
+)
+#: The microphone's controls as the voice bank's manifests hold them,
+#: written by `tools/bank/record.py` (`capture_level`).
+MANIFEST = "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]"
+
+#: Three shapes the reference body has no card for, written from
+#: `show_selem` in alsa-utils' `amixer/amixer.c` (master, read 2026-12-01)
+#: and read from no device: a two-channel capture control, a control whose
+#: one volume is common to playback and capture (`volume`, then `Capture
+#: channels:`), and an enumeration, which prints its items and no channel.
+STEREO = (
+    "Simple mixer control 'Capture',0\n"
+    "  Capabilities: cvolume cswitch\n"
+    "  Capture channels: Front Left - Front Right\n"
+    "  Limits: Capture 0 - 63\n"
+    "  Front Left: Capture 39 [62%] [12.00dB] [on]\n"
+    "  Front Right: Capture 39 [62%] [12.00dB] [on]\n"
+)
+COMMON = (
+    "Simple mixer control 'Mic',0\n"
+    "  Capabilities: volume volume-joined switch switch-joined\n"
+    "  Playback channels: Mono\n"
+    "  Capture channels: Mono\n"
+    "  Limits: 0 - 31\n"
+    "  Mono: 20 [65%] [on]\n"
+)
+ENUM_ONLY = (
+    "Simple mixer control 'Input Source',0\n"
+    "  Capabilities: cenum\n"
+    "  Items: 'Mic' 'Line'\n"
+    "  Item0: 'Mic'\n"
+)
+
+
+def amixer(printed: dict[int, str | None]):
+    asked: list[int] = []
+
+    def run(card: int) -> str | None:
+        asked.append(card)
+        return printed.get(card)
+
+    return run, asked
+
+
+def cards_file(tmp_path, text: str = CARDS):
+    path = tmp_path / "cards"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_the_microphones_controls_read_as_the_manifest_has_them():
+    assert board.capture_controls(MIC) == MANIFEST
+    assert board.has_capture_control(MIC) and not board.has_capture_control(SPEAKER)
+
+
+def test_a_two_channel_capture_control_reads_each_channel():
+    assert board.has_capture_control(STEREO)
+    assert board.capture_controls(STEREO) == (
+        "Capture: Capture 39 [62%] [12.00dB] [on]; Capture: Capture 39 [62%] [12.00dB] [on]")
+
+
+def test_a_common_volume_that_can_capture_is_a_capture_control():
+    """Its capabilities say `volume`, never `cvolume`; only the `Capture
+    channels:` line says it captures."""
+    assert "cvolume" not in COMMON and board.has_capture_control(COMMON)
+    assert board.capture_controls(COMMON) == "Mic: 20 [65%] [on]"
+
+
+def test_the_card_list_reads_each_cards_number_and_id():
+    assert board.list_cards(CARDS) == [(0, "vc4hdmi0"), (1, "vc4hdmi1"), (2, "UACDemoV10"), (3, "Device")]
+    assert board.list_cards("--- no soundcards ---\n") == []
+
+
+@pytest.mark.parametrize("caps", ["cvolume", "cswitch", "cswitch-exclusive", "cenum"])
+def test_each_capture_capability_amixer_prints_marks_a_capture_control(caps):
+    assert board.has_capture_control(f"Simple mixer control 'X',0\n  Capabilities: {caps}\n")
+
+
+@pytest.mark.parametrize("caps", ["pvolume pswitch", "penum", "volume-joined", ""])
+def test_playback_only_capabilities_do_not(caps):
+    assert not board.has_capture_control(f"Simple mixer control 'X',0\n  Capabilities: {caps}\n")
+
+
+def test_every_card_with_a_capture_control_is_read_and_the_speaker_is_left_out(monkeypatch, tmp_path):
+    run, asked = amixer({0: "", 1: "", 2: SPEAKER, 3: MIC})
+    monkeypatch.setattr(board, "find_amixer", lambda: run)
+    assert board.read_capture(cards_file(tmp_path)) == (board.CaptureReading(3, "Device", MANIFEST),)
+    assert asked == [0, 1, 2, 3]
+
+
+def test_a_card_amixer_gives_no_reading_for_is_unknown(monkeypatch, tmp_path):
+    run, _ = amixer({0: "", 1: "", 2: SPEAKER, 3: None})
+    monkeypatch.setattr(board, "find_amixer", lambda: run)
+    reading = board.read_capture(cards_file(tmp_path))
+    assert reading == (board.CaptureReading(3, "Device", None, answered=False),)
+    assert board.capture_lines(reading, reading) == ["  capture       card 3 (Device): unknown, amixer gave no reading"]
+
+
+def test_a_card_whose_only_capture_control_is_an_enumeration_was_read(monkeypatch, tmp_path):
+    """amixer answered, with an input source and no level or switch, so the
+    footer says what it printed, never that it gave no reading."""
+    run, _ = amixer({0: "", 1: "", 2: SPEAKER, 3: ENUM_ONLY})
+    monkeypatch.setattr(board, "find_amixer", lambda: run)
+    reading = board.read_capture(cards_file(tmp_path))
+    assert reading == (board.CaptureReading(3, "Device", None, answered=True),)
+    assert board.capture_lines(reading, reading) == [
+        "  capture       card 3 (Device): amixer printed no level or switch value"]
+    failed = (board.CaptureReading(3, "Device", None, answered=False),)
+    assert board.capture_lines(reading, failed) == [
+        "  capture       card 3 (Device) at start: amixer printed no level or switch value",
+        "  capture       card 3 (Device) at end:   unknown, amixer gave no reading",
+    ]
+
+
+def test_without_amixer_or_a_card_list_nothing_is_read(monkeypatch, tmp_path):
+    monkeypatch.setattr(board, "find_amixer", lambda: None)
+    assert board.read_capture(cards_file(tmp_path)) is None
+    run, asked = amixer({3: MIC})
+    monkeypatch.setattr(board, "find_amixer", lambda: run)
+    assert board.read_capture(tmp_path / "no-such-file") is None and asked == []
+    assert board.read_capture(cards_file(tmp_path, "--- no soundcards ---\n")) == ()
+
+
+def test_amixer_is_asked_with_a_time_limit_and_no_input(monkeypatch):
+    monkeypatch.setattr(board.shutil, "which", lambda name: "/usr/bin/amixer")
+    run, calls = fake_run(subprocess.CompletedProcess(["amixer"], 0, MIC, ""))
+    monkeypatch.setattr(board.subprocess, "run", run)
+
+    assert board.find_amixer()(3) == MIC
+    assert calls[0]["argv"] == ["/usr/bin/amixer", "-c", "3", "scontents"]
+    assert calls[0]["timeout"] == board.AMIXER_TIMEOUT_S
+    assert calls[0]["stdin"] is subprocess.DEVNULL
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        subprocess.TimeoutExpired(["amixer"], board.AMIXER_TIMEOUT_S),
+        OSError("permission denied"),
+        subprocess.CompletedProcess(["amixer"], 1, "", "Invalid card number '9'.\n"),
+    ],
+    ids=["slow", "will not start", "exits 1"],
+)
+def test_an_amixer_that_fails_gives_no_reading(monkeypatch, result):
+    monkeypatch.setattr(board.shutil, "which", lambda name: "/usr/bin/amixer")
+    run, _ = fake_run(result)
+    monkeypatch.setattr(board.subprocess, "run", run)
+    assert board.find_amixer()(9) is None
+
+
+def test_there_is_no_amixer_runner_where_there_is_no_amixer(monkeypatch):
+    monkeypatch.setattr(board.shutil, "which", lambda name: None)
+    assert board.find_amixer() is None
+
+
+def test_one_capture_line_a_card_when_the_two_readings_agree():
+    mic = board.CaptureReading(3, "Device", MANIFEST)
+    assert board.capture_lines((mic,), (mic,)) == [f"  capture       card 3 (Device): {MANIFEST}"]
+
+
+def test_a_control_changed_during_the_run_prints_both_readings():
+    on = board.CaptureReading(3, "Device", MANIFEST)
+    off = board.CaptureReading(3, "Device", MANIFEST.replace("Playback [on]", "Playback [off]"))
+    assert board.capture_lines((on,), (off,)) == [
+        f"  capture       card 3 (Device) at start: {MANIFEST}",
+        f"  capture       card 3 (Device) at end:   {off.controls}",
+    ]
+
+
+def test_a_card_unread_or_gone_says_so():
+    mic = board.CaptureReading(3, "Device", MANIFEST)
+    unknown = board.CaptureReading(3, "Device", None, answered=False)
+    assert board.capture_lines((unknown,), (unknown,)) == [
+        "  capture       card 3 (Device): unknown, amixer gave no reading"
+    ]
+    assert board.capture_lines((mic,), ()) == [
+        f"  capture       card 3 (Device) at start: {MANIFEST}",
+        "  capture       card 3 (Device) at end:   not found",
+    ]
+    assert board.capture_lines((mic,), None)[-1] == "  capture       card 3 (Device) at end:   not read"
+
+
+def test_no_reading_prints_no_capture_line():
+    assert board.capture_lines(None, None) == [] and board.capture_lines((), ()) == []
+
+
+def test_no_capture_line_reads_as_another_line_of_the_footer():
+    """The readers outside the repository look for `name cut`, `verdict`
+    and the per-wake line by how a line starts."""
+    mic = board.CaptureReading(3, "Device", MANIFEST)
+    other = board.CaptureReading(3, "Device", None)
+    lines = board.capture_lines((mic,), (other,)) + board.capture_lines((mic,), (mic,))
+    assert all(line.startswith("  capture       ") for line in lines)
+    assert not any(line.strip().startswith(("name cut", "lag ", "wakes ", "verdict", "board")) for line in lines)

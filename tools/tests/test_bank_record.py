@@ -25,6 +25,7 @@ BANK_TOOLS = Path(__file__).resolve().parents[1] / "bank"
 sys.path.insert(0, str(BANK_TOOLS))
 
 import check  # noqa: E402  a bank tool, imported by its bare name from tools/bank/
+import label  # noqa: E402  a bank tool, imported by its bare name from tools/bank/
 import record  # noqa: E402  a bank tool, imported by its bare name from tools/bank/
 
 PLANS = BANK_TOOLS / "plans"
@@ -171,6 +172,16 @@ OTHERS = ("a-3m-away", "a-near-tv", "a-5m", "b-near", "b-3m")
 for _place in OTHERS:
     TABLE[("wake_pause", _place)] = 10
     TABLE[("one_breath", _place)] = 10
+#: Beyond the design's table, by the maintainer's answers of 2026-12-01:
+#: 0.5.8-D1 (a), the name said flat, rising and quickly, 12 takes near and
+#: 12 at about 3 m; 0.5.8-D1 (b), 10 one-breath takes at about 3 m inside
+#: the block with the gain control off.
+ADDED = {("one_breath", "a-near"): 12, ("one_breath", "a-3m"): 12 + 10}
+#: The styles of 0.5.8-D1 (a), each a bracket at the start of the take's
+#: text, which label.py drops before it compares words.
+STYLES = ("flat", "rising", "quickly")
+#: The microphone by its ALSA id (ledger L59 of 0.5.8).
+CARD = "plughw:CARD=Device,DEV=0"
 #: Seconds of file for talk and room tone, by place, across both sittings.
 #: Room tone is recorded once a room in each sitting, so either stands alone.
 TALK_S = {"a-near": 300, "a-3m": 120, "b-near": 120, "a-near-tv": 120}
@@ -194,8 +205,71 @@ def test_the_two_sittings_hold_the_bank_v1_table():
                     talk[f.at] = talk.get(f.at, 0) + f.seconds
                 elif t.kind not in ("room_tone", "room_response"):
                     got[(t.kind, f.at)] = got.get((t.kind, f.at), 0) + 1
-    assert got == TABLE
+    want = dict(TABLE)
+    for key, n in ADDED.items():
+        want[key] += n
+    assert got == want
     assert talk == TALK_S
+
+
+def test_sitting_2_says_the_name_three_ways_near_and_at_3m_where_he_stands():
+    """0.5.8-D1 (a): v1s2-31 after v1s2-05 and v1s2-32 after v1s2-10, each
+    four questions said flat, rising and quickly in one breath, so the place
+    is the one before and no move is added. Each style is said once in each
+    place of a run of three, and 3 m says the near file's takes reversed."""
+    plan = plans()[1]
+    ids = [f.id for f in plan.files]
+    near, far = (plan.files[ids.index(i)] for i in ("v1s2-31-a-near-intonation", "v1s2-32-a-3m-intonation"))
+    assert ids[ids.index(near.id) - 1] == "v1s2-05-a-near-long" and ids[ids.index(far.id) - 1] == "v1s2-10-a-3m-numbers-short-1"
+    for f in (near, far):
+        before = plan.files[ids.index(f.id) - 1]
+        assert f.at == before.at and f.seconds == 84 and len(f.takes) == 12
+        assert {t.kind for t in f.takes} == {"one_breath"}
+        said = [(t.text.split("] ", 1)[0].lstrip("["), t.question, t.first_sound) for t in f.takes]
+        assert sorted((s, q) for s, q, _ in said) == sorted((s, q) for s in STYLES for q in {q for _, q, _ in said})
+        assert {(q, fs) for _, q, fs in said} == {("what time is it", "w"), ("how far away is the moon", "hh"),
+                                                 ("tell me a joke", "t"), ("are you awake", "aa")}
+        for k in range(0, 12, 3):
+            assert sorted(s for s, _, _ in said[k:k + 3]) == sorted(STYLES) and len({q for _, q, _ in said[k:k + 3]}) == 1
+        assert all({s for s, _, _ in said[place::3]} == set(STYLES) for place in range(3))
+        for t in f.takes:
+            assert t.text == f"[{t.text[1:].split(']')[0]}] hey emet, {t.question}"
+            # label.py drops the bracket before it compares the words said.
+            assert label.words_of(t.text) == label.words_of(f"hey emet, {t.question}")
+    assert [t.text for t in far.takes] == [t.text for t in reversed(near.takes)]
+    assert "never said" in near.say and "never said" in far.say
+
+
+def test_a_bracket_shows_on_screen_in_the_big_letters():
+    rows = record.big("[rising] hey", 100)
+    assert rows[0].startswith(" ███") and rows != record.big(" rising  hey", 100)
+
+
+def test_both_sittings_name_the_microphone_by_its_alsa_id():
+    """Ledger L59 of 0.5.8: the Pi pins no card number, and sitting 2 moves
+    the robot to room B, where a power cycle may number the USB cards again.
+    The id is card 3's on /proc/asound/cards (read 2026-12-01); the speaker's
+    is UACDemoV10, so the id names one card."""
+    for plan in plans():
+        assert plan.device == CARD and record.card_of(plan.device) == "Device", plan.id
+    assert record.DEFAULT_DEVICE == CARD
+    assert [record.card_of(d) for d in ("plughw:3,0", "hw:CARD=Device,DEV=0", "default")] == ["3", "Device", None]
+
+
+#: sha256 of v1-sitting-1.json as master holds it at e377001, the plan its
+#: first two files were recorded from on 2026-11-25 (releases/v0.5.8/
+#: reports/stage0/B-bank.md, the state table).
+SITTING_1_RECORDED = "64c32e98f708f1d8d9c795ba0383179e692a69fa0815da63f5b1eb5a2d03dbd8"
+
+
+def test_sitting_1_is_the_plan_it_was_recorded_from_but_for_its_card():
+    """Two of its files are recorded and the rest run from it, so sitting 1's
+    plan changes in its device line only."""
+    raw = SITTINGS[0].read_bytes().replace(b"\r\n", b"\n")
+    assert raw.count(f'"device": "{CARD}"'.encode()) == 1
+    then = raw.replace(f'"device": "{CARD}"'.encode(), b'"device": "plughw:3,0"')
+    assert record.hashlib.sha256(then).hexdigest() == SITTING_1_RECORDED
+    assert not record.load_plan(SITTINGS[0]).capture
 
 
 def test_no_second_voice_without_consent():
@@ -205,12 +279,14 @@ def test_no_second_voice_without_consent():
 
 
 def test_one_breath_has_every_onset_and_the_weak_ones_three_times_near():
+    """The design's onsets; the takes said in a style (0.5.8-D1 (a)) are
+    counted by their own test."""
     per_text: dict[str, int] = {}
     sounds = set()
     for plan in plans():
         for f in plan.files:
             for t in f.takes:
-                if t.kind == "one_breath" and f.at == "a-near":
+                if t.kind == "one_breath" and f.at == "a-near" and not t.text.startswith("["):
                     per_text[t.text] = per_text.get(t.text, 0) + 1
                     sounds.add(t.first_sound)
     assert sounds == ONSETS
@@ -270,12 +346,19 @@ def test_only_the_block_with_the_gain_control_off_asks_for_a_room_response():
                 assert plan.id == "v1-sitting-2" and f.id.endswith("-gain-off"), f.id
 
 
-def test_each_sitting_fits_in_about_45_minutes():
-    """About 29 min of audio each; Enter between files and the moves bring a
-    sitting to about 45 (D5)."""
+def test_each_sitting_holds_the_minutes_the_maintainer_agreed():
+    """Sitting 1 is 31 min of audio, about 45 at the robot (D5). Sitting 2
+    was 33 min 40 s and gains 4 min (0.5.8-D1 (a) and (b)): 37 min 40 s,
+    about 70 to 75 at the robot with its nine moves, which the maintainer
+    took on 2026-12-01, able to stop after v1s2-21, the last file in room A."""
+    assert [p.seconds for p in plans()] == [31 * 60, 37 * 60 + 40]
     for plan in plans():
-        assert 25 * 60 <= plan.seconds <= 35 * 60, (plan.id, plan.seconds)
         assert all(f.seconds <= 100 for f in plan.files)
+    plan2 = plans()[1]
+    ids = [f.id for f in plan2.files]
+    room_a = plan2.files[:ids.index("v1s2-21-a-near-pauses-2-gain-off") + 1]
+    assert {f.where["room"] for f in room_a} == {"room-a"}
+    assert {f.where["room"] for f in plan2.files[len(room_a):]} == {"room-b"}
 
 
 def test_the_trial_is_38_seconds():
@@ -330,6 +413,39 @@ def test_prompts_are_timed_from_the_first_sample_and_the_file_is_hashed(tmp_path
     assert doc["sha256"] == hashlib.sha256(wav.read_bytes()).hexdigest()
     assert doc["frames"] == 38 * 16000 and doc["duration_s"] == 38
     assert doc["lead_s"] == 5 and doc["prompt_every_s"] == 8
+
+
+def test_each_log_names_the_plan_its_sha256_and_the_tree(tmp_path):
+    """The plan is hashed with CRLF read as LF, so the laptop's CRLF checkout
+    and the Pi's LF tree name it alike; the tree's commit comes from the
+    source.json the body runner writes beside it."""
+    lf = TRIAL.read_bytes().replace(b"\r\n", b"\n")
+    crlf = tmp_path / "plans" / "trial-30s.json"
+    crlf.parent.mkdir()
+    crlf.write_bytes(lf.replace(b"\n", b"\r\n"))
+    plan = record.load_plan(crlf)
+    assert plan.sha256 == record.load_plan(TRIAL).sha256 == hashlib.sha256(lf).hexdigest()
+    ci = tmp_path / "emet-ci"
+    (ci / "emet").mkdir(parents=True)
+    (ci / "source.json").write_text(json.dumps({"head": "a" * 40, "kind": "pushed commit", "ref": "sixth-list-bank-v1",
+                                                "subject": "x"}), encoding="utf-8")
+    bank = make_bank(tmp_path / "bank")
+    run(plan, bank, tree=ci / "emet")
+    log = (bank / "logs" / "trial-30s-01-a-near.txt").read_text(encoding="utf-8").splitlines()
+    assert log[2:4] == [f"plan: {crlf.as_posix()}, sha256 {plan.sha256} (CRLF read as LF)",
+                        f"tree: {'a' * 40} (pushed commit, sixth-list-bank-v1), from {ci / 'source.json'}"]
+    assert log[0].startswith("command: arecord") and log[1].startswith("launched: ")
+
+
+def test_a_log_says_when_the_trees_commit_is_unknown(tmp_path):
+    bank = make_bank(tmp_path / "bank")
+    run(record.load_plan(TRIAL), bank, tree=tmp_path / "bare" / "emet")
+    log = (bank / "logs" / "trial-30s-01-a-near.txt").read_text(encoding="utf-8")
+    assert f"tree: {tmp_path / 'bare' / 'emet'}, its commit unknown: {tmp_path / 'bare' / 'source.json'} there is none" in log
+    (tmp_path / "bare").mkdir()
+    (tmp_path / "bare" / "source.json").write_text("{not json", encoding="utf-8")
+    assert record.provenance(record.load_plan(TRIAL), tmp_path / "bare" / "emet")[1].endswith(
+        "cannot be read (JSONDecodeError)")
 
 
 def test_the_recorder_has_a_fixed_duration_and_a_session_of_its_own(tmp_path):
@@ -1008,3 +1124,380 @@ def test_big_text_wraps_at_words_and_draws_seven_rows():
     assert len(rows) == 7 * 3 + 2  # three lines of ten glyphs, a blank row between
     assert all(len(r) <= 60 for r in rows)
     assert record.big("~", 60) == [""] * 7
+
+
+# ------------------------------------------------------------------ the capture controls (0.5.8-D2)
+
+AGC = "Auto Gain Control"
+GET = ["amixer", "-c", "Device", "sget", AGC]
+
+
+def sget_text(name: str, state: str) -> str:
+    """amixer's sget of a playback switch, its channel line as the Pi printed
+    it into the manifests of 2026-11-25 (`Auto Gain Control: Playback [on]`)."""
+    return (f"Simple mixer control '{name}',0\n  Capabilities: pswitch pswitch-joined\n"
+            f"  Playback channels: Mono\n  Mono: Playback [{state}]\n")
+
+
+class FakeAmixer:
+    """amixer on card Device, in memory, standing in for the subprocess.run
+    that record.Amixer calls. Writes listed in `ignore` (1 for the first)
+    leave the control as it was, as a card that refuses one would; with
+    `unreadable` every read fails. Every command is kept."""
+
+    def __init__(self, state="on", ignore=(), unreadable=False):
+        self.state = {AGC: state}
+        self.calls: list[list[str]] = []
+        self.writes = 0
+        self.ignore = set(ignore)
+        self.unreadable = unreadable
+
+    def __call__(self, cmd, **kw):
+        assert kw.get("timeout") and kw.get("capture_output") and kw.get("text"), kw
+        assert cmd[0] == "amixer" and cmd[cmd.index("-c") + 1] == "Device", cmd
+        self.calls.append(list(cmd))
+        if "sget" in cmd:
+            name = cmd[-1]
+            if self.unreadable or name not in self.state:
+                return subprocess.CompletedProcess(cmd, 1, "", f"amixer: Unable to find simple control '{name}',0\n")
+            return subprocess.CompletedProcess(cmd, 0, sget_text(name, self.state[name]), "")
+        assert cmd[1] == "-q" and cmd[-3] == "sset" and cmd[-1] in ("on", "off"), cmd
+        self.writes += 1
+        if self.writes not in self.ignore:
+            self.state[cmd[-2]] = cmd[-1]
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def sets(self) -> list[str]:
+        return [c[-1] for c in self.calls if "sset" in c]
+
+
+def capture_doc(states=("on", "off", "on")) -> dict:
+    """Files t-01, t-02, ... at one place, a take each, the gain control as
+    given; the plan's own state is on, as sitting 2's is."""
+    doc = minimal_plan(["a"], phrases={"a": {"kind": "one_breath", "text": "hey emet, hi", "question": "hi",
+                                             "first_sound": "hh"}})
+    doc.update(device=CARD, capture={AGC: "on"})
+    doc["files"] = [dict({"id": f"t-{i:02d}", "at": "p", "takes": ["a"]}, **({"capture": {AGC: s}} if s != "on" else {}))
+                    for i, s in enumerate(states, 1)]
+    return doc
+
+
+def run_captured(plan, bank, amixer, state_path, keys=None, popen=FakeProc, notes=None, **kw):
+    """A sitting with the capture guard on the fake amixer. Each recorder's
+    launch notes the file and the control's state as it started."""
+    notes = [] if notes is None else notes
+    launched: list[tuple[str, str]] = []
+
+    def start(cmd, **pkw):
+        launched.append((Path(cmd[-1]).stem, amixer.state[AGC]))
+        return popen(cmd, **pkw)
+
+    cap = record.Capture(plan, record.Amixer("Device", run=amixer), note=notes.append, state_path=state_path)
+    res = record.run_sitting(plan, bank, clock=record.VirtualClock(), screen=ListScreen(), keys=keys or record.NoKeys(),
+                             popen=start, level=lambda d: f"{AGC}: Playback [{amixer.state[AGC]}]",
+                             today="2026-12-01", capture=cap, tree=bank / "no-tree", **kw)
+    return res, launched, notes
+
+
+def test_amixer_is_asked_for_one_control_and_its_state_read_from_every_channel():
+    assert record.switch_state(sget_text(AGC, "off")) == "off" and record.switch_state(sget_text(AGC, "on")) == "on"
+    two = "  Front Left: Capture 16 [100%] [23.81dB] [on]\n  Front Right: Capture 16 [100%] [23.81dB] [off]\n"
+    assert record.switch_state(two) is None and record.switch_state("Simple mixer control 'Mic',0\n") is None
+    assert record.amixer_command("Device", AGC) == GET
+    assert record.amixer_command("Device", AGC, "off") == ["amixer", "-q", "-c", "Device", "sset", AGC, "off"]
+
+
+@pytest.mark.parametrize("edit, says", [
+    (lambda d: d.update(capture={AGC: "half"}), "a switch, on or off"),
+    (lambda d: d.update(capture={}), "names each control it sets"),
+    (lambda d: d["files"][1].update(capture={"Mic": "off"}), "which the plan's own capture does not name"),
+    (lambda d: d.update(device="default"), "names no card"),
+])
+def test_a_capture_field_that_breaks_a_rule_is_refused(edit, says):
+    doc = capture_doc()
+    edit(doc)
+    with pytest.raises(record.PlanError, match=says):
+        record.parse_plan(doc)
+
+
+def test_each_file_is_set_and_read_back_before_its_recorder_starts(tmp_path):
+    amixer = FakeAmixer()
+    plan = record.parse_plan(capture_doc(("on", "off", "off", "on")))
+    bank = make_bank(tmp_path / "bank")
+    res, launched, notes = run_captured(plan, bank, amixer, tmp_path / "state.json")
+    assert not res.problems
+    assert launched == [("t-01", "on"), ("t-02", "off"), ("t-03", "off"), ("t-04", "on")]
+    assert [manifest(bank, f"t-0{i}")["capture_level"] for i in range(1, 5)] == [
+        f"{AGC}: Playback [{s}]" for s in ("on", "off", "off", "on")]
+    off, on = (["amixer", "-q", "-c", "Device", "sset", AGC, s] for s in ("off", "on"))
+    assert amixer.calls == [GET, GET,            # found at the start; t-01 on already
+                            GET, off, GET,       # t-02
+                            GET,                 # t-03 off already
+                            GET, on, GET,        # t-04
+                            GET]                 # the end: on, as found
+    assert notes == [f"t-02: {AGC} set off, read back off (it was on)", f"t-04: {AGC} set on, read back on (it was off)",
+                     f"{AGC}: on at the start, on now, read back"]
+    assert record.where_line(plan.files[1]).endswith(f"{AGC} off") and AGC not in record.where_line(plan.files[0])
+    assert check.check(bank, [], False)[1:] == (4, 0)
+
+
+def test_a_control_that_reads_otherwise_is_refused_before_the_recorder(tmp_path):
+    amixer = FakeAmixer(ignore={1})
+    plan = record.parse_plan(capture_doc(("on", "off", "on")))
+    bank = make_bank(tmp_path / "bank")
+    res, launched, _ = run_captured(plan, bank, amixer, tmp_path / "state.json")
+    assert launched == [("t-01", "on")]
+    assert res.problems == [f"t-02: {AGC} reads on after it was set off; this file is not recorded and the sitting "
+                            "stops here"]
+    assert not (bank / "manifests" / "t-02.json").exists() and not (bank / "audio" / "t-02.wav").exists()
+    assert amixer.state[AGC] == "on"
+
+
+class RaiseAt(record.ScriptedKeys):
+    """`exc` at the n-th question between files, or while a slot is on screen."""
+
+    def __init__(self, exc, ask=None, slot=None):
+        super().__init__({})
+        self.exc, self.ask_at, self.slot, self.asks = exc, ask, slot, 0
+
+    def ask(self, prompt):
+        self.asks += 1
+        if self.asks == self.ask_at:
+            raise self.exc
+        return "go"
+
+    def poll(self, file_id, slot):
+        if slot == self.slot:
+            raise self.exc
+        return None
+
+
+class Broken(FakeProc):
+    def __init__(self, cmd, **kwargs):
+        raise OSError("the recorder could not start")
+
+
+@pytest.mark.parametrize("states, keys, popen, ignore, raises", [
+    pytest.param(("off",), None, FakeProc, (), None, id="the end"),
+    pytest.param(("off", "off"), record.ScriptedKeys({}, answers=["go", "quit"]), FakeProc, (), None, id="q"),
+    pytest.param(("off",), RaiseAt(KeyboardInterrupt, slot=0), FakeProc, (), None, id="ctrl-c at a prompt"),
+    pytest.param(("off", "off"), RaiseAt(KeyboardInterrupt, ask=2), FakeProc, (), KeyboardInterrupt,
+                 id="ctrl-c between files"),
+    pytest.param(("off",), RaiseAt(record.Stopped, slot=0), FakeProc, (), None, id="sighup at a prompt"),
+    pytest.param(("off", "off"), RaiseAt(record.Stopped, ask=2), FakeProc, (), record.Stopped,
+                 id="sighup between files"),
+    pytest.param(("off",), None, Broken, (), OSError, id="an error in record_file"),
+    pytest.param(("off", "on"), None, FakeProc, {2}, None, id="a refusal after a write"),
+])
+def test_the_state_found_goes_back_however_the_sitting_ends(tmp_path, states, keys, popen, ignore, raises):
+    """Each way leaves the control off when the sitting ends, and each puts
+    back the on it found, reads it back and says so; the note that held the
+    found state is gone once it is back."""
+    amixer = FakeAmixer(ignore=ignore)
+    state = tmp_path / "state" / "record-capture.json"
+    plan = record.parse_plan(capture_doc(states))
+    notes: list[str] = []
+    if raises is None:
+        _res, launched, _ = run_captured(plan, make_bank(tmp_path / "bank"), amixer, state, keys=keys, popen=popen,
+                                         notes=notes)
+        assert launched[0] == ("t-01", "off")
+    else:
+        with pytest.raises(raises):
+            run_captured(plan, make_bank(tmp_path / "bank"), amixer, state, keys=keys, popen=popen, notes=notes)
+    assert "off" in amixer.sets() and amixer.sets()[-1] == "on" and amixer.state[AGC] == "on"
+    assert notes[-1] == f"{AGC}: on at the start, on now, read back"
+    assert not state.exists()
+
+
+def test_the_state_found_is_kept_on_disk_while_a_control_is_changed(tmp_path):
+    amixer = FakeAmixer()
+    state = tmp_path / "state" / "record-capture.json"
+    plan = record.parse_plan(capture_doc(("off", "on")))
+    seen = []
+
+    def popen(cmd, **kw):
+        seen.append(json.loads(state.read_text(encoding="utf-8")) if state.exists() else None)
+        return FakeProc(cmd, **kw)
+
+    run_captured(plan, make_bank(tmp_path / "bank"), amixer, state, popen=popen)
+    assert seen[0] == {"format": "emet-record-capture/1", "card": "Device", "found": {AGC: "on"},
+                       "by": "tools/bank/record.py", "plan": "t"}
+    assert not state.exists()
+
+
+def test_a_run_that_died_with_the_control_changed_is_put_right_by_the_next(tmp_path):
+    """A run killed inside the block (SIGKILL, or a power cut after a clean
+    shutdown stored the mixer off) leaves the control off and its note on
+    disk. The next run puts back the on that run found, even from inside the
+    block, where without the note it would keep off."""
+    state = tmp_path / "state" / "record-capture.json"
+    amixer = FakeAmixer()
+    plan = record.parse_plan(capture_doc(("off",)))
+    died = record.Capture(plan, record.Amixer("Device", run=amixer), note=lambda s: None, state_path=state)
+    assert died.apply(plan.files[0]) == []
+    assert amixer.state[AGC] == "off" and json.loads(state.read_text(encoding="utf-8"))["found"] == {AGC: "on"}
+    res, launched, notes = run_captured(plan, make_bank(tmp_path / "bank"), amixer, state)
+    assert launched == [("t-01", "off")] and not res.problems
+    assert notes[0].startswith("an earlier sitting changed the capture controls and never put them back")
+    assert amixer.state[AGC] == "on" and not state.exists()
+
+
+def test_a_restore_the_card_refuses_keeps_the_note_and_the_next_sitting_puts_it_back(tmp_path):
+    """The card takes the write to off and refuses the write back to on
+    (review G1-tests-1). The problem names the control and the line that
+    sets it, the note stays, and the next sitting, inside the same block,
+    puts back the on the first one found."""
+    state = tmp_path / "state" / "record-capture.json"
+    amixer = FakeAmixer(ignore={2})
+    plan = record.parse_plan(capture_doc(("off",)))
+    res, launched, notes = run_captured(plan, make_bank(tmp_path / "bank-1"), amixer, state)
+    assert launched == [("t-01", "off")] and amixer.state[AGC] == "off"
+    problem = f"{AGC} reads off after it was put back on: set it with amixer -q -c Device sset '{AGC}' on"
+    assert res.refused == [problem] and notes[-1] == f"problem: {problem}"
+    assert json.loads(state.read_text(encoding="utf-8"))["found"] == {AGC: "on"}
+    res, launched, notes = run_captured(plan, make_bank(tmp_path / "bank-2"), amixer, state)
+    assert launched == [("t-01", "off")] and not res.problems
+    assert notes[0].startswith("an earlier sitting changed the capture controls and never put them back")
+    assert amixer.state[AGC] == "on" and not state.exists()
+
+
+def test_a_note_another_card_left_is_never_taken_for_this_one(tmp_path):
+    """The note names its card; on Device, a note from Other says nothing,
+    so the off found is taken as chosen and goes back as off."""
+    state = tmp_path / "state" / "record-capture.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(json.dumps({"format": "emet-record-capture/1", "card": "Other", "found": {AGC: "on"},
+                                 "by": "tools/bank/record.py", "plan": "t"}), encoding="utf-8")
+    amixer = FakeAmixer(state="off")
+    plan = record.parse_plan(capture_doc(("off",)))
+    res, launched, notes = run_captured(plan, make_bank(tmp_path / "bank"), amixer, state)
+    assert launched == [("t-01", "off")] and not res.problems
+    assert notes[0].startswith(f"{AGC} is off at the start, where the plan's files take on outside any block")
+    assert amixer.state[AGC] == "off" and amixer.sets() == []
+
+
+def test_a_found_off_start_is_set_on_for_its_files_and_off_goes_back(tmp_path):
+    """No note says a sitting left it off, so off was somebody's choice:
+    each file is set as the plan says, and off goes back at the end."""
+    amixer = FakeAmixer(state="off")
+    plan = record.parse_plan(capture_doc(("on", "off")))
+    res, launched, notes = run_captured(plan, make_bank(tmp_path / "bank"), amixer, tmp_path / "state.json")
+    assert launched == [("t-01", "on"), ("t-02", "off")] and not res.problems
+    assert notes[0].startswith(f"{AGC} is off at the start, where the plan's files take on outside any block")
+    assert notes[-1] == f"{AGC}: off at the start, off now, read back" and amixer.state[AGC] == "off"
+
+
+def test_from_inside_the_block_sets_the_control_off_again(tmp_path):
+    amixer = FakeAmixer()
+    plan = record.parse_plan(capture_doc(("on", "off", "off", "on")))
+    _res, launched, _ = run_captured(plan, make_bank(tmp_path / "bank"), amixer, tmp_path / "s.json", start_from="t-03")
+    assert launched == [("t-03", "off"), ("t-04", "on")] and amixer.state[AGC] == "on"
+
+
+def test_a_retake_file_keeps_its_files_gain_and_metres(tmp_path):
+    amixer = FakeAmixer()
+    plan = record.parse_plan(capture_doc(("off",)))
+    bank = make_bank(tmp_path / "bank")
+    keys = record.ScriptedKeys({("t-01", 0): "r", ("t-01", 1): "r"}, lines=["1.5"])
+    _res, launched, _ = run_captured(plan, bank, amixer, tmp_path / "s.json", keys=keys)
+    assert launched == [("t-01", "off"), ("t-01-retake1", "off")]
+    assert manifest(bank, "t-01-retake1")["distance_m"] == manifest(bank, "t-01")["distance_m"] == 1.5
+
+
+def test_a_dry_run_from_inside_the_block_runs_no_amixer(tmp_path, monkeypatch, capsys):
+    def refuse(*a, **k):
+        raise AssertionError(f"the dry run ran {a}")
+    monkeypatch.setattr(record.subprocess, "run", refuse)
+    monkeypatch.setattr(record, "Amixer", refuse)
+    first = "v1s2-17-a-3m-numbers-short-2-gain-off"
+    assert record.main([str(SITTINGS[1]), "--dry-run", "--bank", str(tmp_path / "dry"), "--from", first,
+                        "--only", first]) == 0
+    out = capsys.readouterr().out
+    assert "dry run: amixer is not run; each capture control starts as the plan has it" in out
+    assert f"{first}: {AGC} set off, read back off (it was on) (a dry run: amixer is not run)" in out
+    assert f"{AGC}: on at the start, on now, read back (a dry run: amixer is not run)" in out
+
+
+def test_a_control_that_cannot_be_read_refuses_the_sitting_before_the_lock(fake_home, tmp_path, monkeypatch, capsys):
+    bank = make_bank(tmp_path / "bank")
+    seen: list[str] = []
+    sitting_ready(monkeypatch, bank, seen)
+    amixer = FakeAmixer(unreadable=True)
+    real = record.Amixer
+    monkeypatch.setattr(record, "Amixer", lambda card: real(card, run=amixer))
+    plan_file = tmp_path / "cap.json"
+    plan_file.write_text(json.dumps(capture_doc()), encoding="utf-8")
+    assert record.main([str(plan_file), "--bank", str(bank)]) == 2
+    assert seen == [] and not record.lock_path().exists() and amixer.sets() == []
+    assert f"{AGC} on card Device does not read as on or off (amixer -c Device sget '{AGC}')" in capsys.readouterr().err
+
+
+def test_a_real_run_reads_the_found_state_first_and_keeps_it_in_home(fake_home, tmp_path, monkeypatch):
+    bank = make_bank(tmp_path / "bank")
+    sitting_ready(monkeypatch, bank, [])
+    amixer = FakeAmixer()
+    real = record.Amixer
+    monkeypatch.setattr(record, "Amixer", lambda card: real(card, run=amixer))
+    plan_file = tmp_path / "cap.json"
+    plan_file.write_text(json.dumps(capture_doc()), encoding="utf-8")
+    assert record.main([str(plan_file), "--bank", str(bank)]) == 0
+    cap = SITTING_KW[-1]["capture"]
+    assert cap.mixer.card == "Device" and cap.found == {AGC: "on"} and amixer.calls == [GET]
+    assert cap.state_path == fake_home / ".local" / "state" / "emet" / "record-capture.json"
+
+
+def test_sighup_and_sigterm_stop_the_prompting_once(monkeypatch):
+    """A shutdown sends SIGTERM, whose default would end the prompter
+    before the state goes back; a second signal while it goes back is
+    passed over."""
+    handlers = {}
+    monkeypatch.setattr(record.signal, "signal", lambda sig, h: handlers.__setitem__(sig, h))
+    record.install_stop_signals()
+    present = [getattr(record.signal, n) for n in ("SIGHUP", "SIGTERM") if hasattr(record.signal, n)]
+    assert record.signal.SIGTERM in present and sorted(handlers) == sorted(present)
+    with pytest.raises(record.Stopped):
+        handlers[record.signal.SIGTERM]()
+    assert all(h() is None for h in handlers.values())
+
+
+# ------------------------------------------------------------------ the metres at each place
+
+@pytest.mark.parametrize("typed, metres", [("", None), ("  ", None), ("1.2", 1.2), ("3,05 m", 3.05), ("2M", 2.0),
+                                           ("0.456", 0.46), ("20", 20.0)])
+def test_the_metres_read_as_typed(typed, metres):
+    assert record.parse_metres(typed) == metres
+
+
+@pytest.mark.parametrize("typed", ["0", "-1", "20.5", "three", "nan", "inf", "1.2.3", "0.001", "0.004"])
+def test_metres_no_tape_reads_are_refused(typed):
+    """0.004 rounds to 0.0 at the centimetre, which a manifest would keep (review G1-code-5)."""
+    with pytest.raises(ValueError):
+        record.parse_metres(typed)
+
+
+def test_the_metres_are_asked_at_each_new_place_and_written_into_its_manifests(tmp_path):
+    """q skipped, then p, p, q, p: asked at the first p, at q (a word, then a
+    number), and at p once more, where Enter alone leaves it null. The
+    skipped file is never stood at, so it asks nothing."""
+    doc = minimal_plan(["a"])
+    doc["positions"]["q"] = {"room": "room-a", "distance": "about 3 m"}
+    doc["files"] = [{"id": f"t-0{i}", "at": at, "takes": ["a"]} for i, at in enumerate(("q", "p", "p", "q", "p"), 1)]
+    keys = record.ScriptedKeys({}, answers=["skip"], lines=["1.2", "three", "3.05", ""])
+    bank = make_bank(tmp_path)
+    screen = ListScreen()
+    run(record.parse_plan(doc), bank, keys=keys, screen=screen)
+    assert not (bank / "manifests" / "t-01.json").exists()
+    assert [manifest(bank, f"t-0{i}")["distance_m"] for i in range(2, 6)] == [1.2, 1.2, 3.05, None]
+    assert len(keys.asked) == 4 and all("type the tape's metres from the robot to your mouth" in a for a in keys.asked)
+    assert "'three' is not a number of metres; type it again" in screen.notes
+    assert "p: no metres given; distance_m stays null" in screen.notes
+    assert check.check(bank, [], False)[1:] == (4, 0)
+
+
+def test_a_place_the_plan_measured_is_never_asked(tmp_path):
+    doc = minimal_plan(["a"])
+    doc["positions"]["p"]["distance_m"] = 2.5
+    keys = record.ScriptedKeys({}, lines=["9"])
+    bank = make_bank(tmp_path)
+    run(record.parse_plan(doc), bank, keys=keys)
+    assert keys.asked == [] and manifest(bank, "t-01")["distance_m"] == 2.5

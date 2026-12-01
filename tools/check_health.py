@@ -5,10 +5,13 @@
                   Required: over it, this exits 1
     the budget    per package, numbers that may fall and may not rise: its
                   lines, its functions over a complexity of 10, its highest
-                  complexity, its longest function, its unused names.
+                  complexity, its longest function, its unused names; and
+                  over the four packages' folders and `tools/`, the calls
+                  that start a process with no timeout (K4).
                   Advisory: a rise is a warning, and exit 1 with --strict
     the report    the ten worst functions by complexity and by length, with
-                  file and line, and vulture's list when it ran
+                  file and line, vulture's list when it ran, and each call
+                  with no timeout
 
 **Why this exists.** The maintainer asked for "refactoring, regularly,
 cleaning up regularly", and the code is written by many agents at once, each
@@ -61,6 +64,19 @@ budget is left alone: an absent tool measured nothing, which is different
 from measuring zero. A budget counted by another vulture version is said,
 and `--update` lowers none of its numbers.
 
+**Calls with no timeout** (K4, 0.5.7-D15 (f)): a call of `run`, `call`,
+`check_call`, `check_output` or `Popen` from `subprocess`, by the module's
+name or an alias of it, or by a name imported from it, with no `timeout=`
+keyword or with `timeout=None`. A `**` spread is read as naming one, since
+it may. `Popen` takes no timeout, so every `Popen` is counted: its limit,
+when it has one, is set on a later call this count does not follow. A child
+that never ends holds the others forever, and 0.5.6's review returned nine
+findings of this kind in tools and tests. The count reads every `.py` in the four
+packages' folders, their tests and examples included, and in `tools/`,
+outside a venv, a cache and mutmut's copies. It is one number, held under
+`repository` beside the four packages, and each call is listed with file
+and line.
+
 **The budget only falls.** `--update` writes the budget file when there is
 none, lowers each number that fell, and adds a number measured for the first
 time. It never raises one, and it writes nothing over a budget measured at
@@ -86,6 +102,7 @@ import ast
 import datetime as dt
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -139,6 +156,18 @@ MEASURES: dict[str, str] = {
     "unused_names": "unused",
 }
 
+#: K4: the calls of `subprocess` that start a process, and the folders the
+#: count reads, as the module's docstring gives them.
+STARTS_A_PROCESS = frozenset({"run", "call", "check_call", "check_output", "Popen"})
+TAKES_NO_TIMEOUT = frozenset({"Popen"})
+CALL_FOLDERS = ("emet-sdk", "emet-hal", "emet-providers", "emet-engine", "tools")
+NOT_READ = frozenset({".venv", "venv", "__pycache__", "mutants", ".git", ".tox", ".nox", ".eggs", "site-packages"})
+
+#: The budget's group for a number counted over the tree, beside the four
+#: packages', and its one measure.
+REPOSITORY = "repository"
+NO_TIMEOUT = "subprocess_without_timeout"
+
 _VULTURE_LINE = re.compile(r"^(?P<path>.+?):(?P<line>\d+): (?P<what>.+) \((?P<pct>\d+)% confidence[^)]*\)\s*$")
 
 
@@ -176,10 +205,11 @@ class Unused:
 class Measurement:
     sdk_contract_lines: int
     sdk_outside_lines: int
-    numbers: dict[str, dict[str, int | None]]         # package -> measure -> value
+    numbers: dict[str, dict[str, int | None]]         # package, or REPOSITORY -> measure -> value
     functions: list[Function]
     unused: Unused
     unparsed: list[str] = field(default_factory=list)
+    untimed: list[tuple[str, int, str]] = field(default_factory=list)   # path, line, the call as written
 
 
 def line_count(path: Path) -> int:
@@ -253,6 +283,76 @@ def functions_in(source: str, package: str, path: str) -> list[Function]:
 
     visit(ast.parse(source), ())
     return found
+
+
+def _timed(call: ast.Call) -> bool:
+    """Whether a call names a time limit: a `timeout=` that is not None, or
+    a `**` spread, which may hold one."""
+    for keyword in call.keywords:
+        if keyword.arg is None:
+            return True
+        if keyword.arg == "timeout":
+            return not (isinstance(keyword.value, ast.Constant) and keyword.value.value is None)
+    return False
+
+
+def untimed_calls(source: str) -> list[tuple[int, str]]:
+    """Each call in one file that starts a process with no timeout, by the
+    rule the module's docstring gives: its line, and the call as written,
+    such as `subprocess.run`. Imports are read wherever they sit. A file
+    that never names the module imports nothing from it, so it is not
+    parsed."""
+    if "subprocess" not in source:
+        return []
+    tree = ast.parse(source)
+    modules: set[str] = set()
+    names: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.asname or alias.name for alias in node.names if alias.name == "subprocess"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess" and not node.level:
+            names.update({alias.asname or alias.name: alias.name for alias in node.names})
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in modules:
+            called, written = func.attr, f"{func.value.id}.{func.attr}"
+        elif isinstance(func, ast.Name) and func.id in names:
+            called, written = names[func.id], func.id
+        else:
+            continue
+        if called in STARTS_A_PROCESS and (called in TAKES_NO_TIMEOUT or not _timed(node)):
+            found.append((node.lineno, written))
+    return sorted(found)
+
+
+def calls_without_timeout(root: Path) -> tuple[list[tuple[str, int, str]], list[str]]:
+    """Every call `untimed_calls` finds in `CALL_FOLDERS`, with its path,
+    and a line for each file that does not parse. A folder `NOT_READ`
+    names, or one that holds a venv's `pyvenv.cfg`, is not entered."""
+    found: list[tuple[str, int, str]] = []
+    unparsed: list[str] = []
+    for folder in CALL_FOLDERS:
+        for here, folders, files in os.walk(root / folder):
+            folders[:] = sorted(name for name in folders
+                                if name not in NOT_READ and not (Path(here) / name / "pyvenv.cfg").is_file())
+            for name in sorted(files):
+                if not name.endswith(".py"):
+                    continue
+                path = Path(here) / name
+                rel = path.relative_to(root).as_posix()
+                try:
+                    calls = untimed_calls(path.read_text(encoding="utf-8"))
+                except SyntaxError as exc:
+                    unparsed.append(f"{rel}: could not be parsed: {exc.msg}, line {exc.lineno}")
+                    continue
+                except (UnicodeDecodeError, ValueError) as exc:
+                    unparsed.append(f"{rel}: could not be parsed: {exc}")
+                    continue
+                found += [(rel, line, written) for line, written in calls]
+    return sorted(found), unparsed
 
 
 def find_vulture(root: Path) -> list[str] | None:
@@ -329,7 +429,10 @@ def measure(root: Path, vulture: list[str] | None) -> Measurement:
             "longest_function": max((f.length for f in own), default=0),
             "unused_names": unused.count(package) if unused.ran else None,
         }
-    return Measurement(inside, outside, numbers, functions, unused, unparsed)
+    untimed, unread = calls_without_timeout(root)
+    unparsed += [line for line in unread if line not in unparsed]     # a package's file is said once
+    numbers[REPOSITORY] = {NO_TIMEOUT: len(untimed)}
+    return Measurement(inside, outside, numbers, functions, unused, unparsed, untimed)
 
 
 # --------------------------------------------------------------------------
@@ -405,8 +508,7 @@ def lower_budget(data: dict[str, Any], measured: Measurement, date: str, commit:
     changes: list[str] = []
     for package, numbers in measured.numbers.items():
         entries = data["budgets"].setdefault(package, {})
-        for measure_name in MEASURES:
-            value = numbers.get(measure_name)
+        for measure_name, value in numbers.items():
             if value is None:
                 continue  # not measured here: the budget stays
             old = entries.get(measure_name, {}).get("budget")
@@ -467,27 +569,32 @@ class Row:
 
 
 def compare(measured: Measurement, data: dict[str, Any] | None) -> list[Row]:
-    return [Row(package, name, numbers.get(name), budget_of(data, package, name))
-            for package, numbers in measured.numbers.items() for name in MEASURES]
+    return [Row(package, name, value, budget_of(data, package, name))
+            for package, numbers in measured.numbers.items() for name, value in numbers.items()]
 
 
-def _cell(value: int | None) -> str:
-    return "not run" if value is None else str(value)
+def _cell(value: int | None, budget: int | None = None) -> str:
+    """A number, with its budget in brackets when the two differ."""
+    text = "not run" if value is None else str(value)
+    if value is not None and budget is not None and value != budget:
+        text += f" ({budget})"
+    return text
 
 
 def table(measured: Measurement, data: dict[str, Any] | None) -> list[str]:
-    """Each package's numbers, with the budget beside any that differs."""
+    """Each package's numbers, then the tree's, with the budget beside any
+    that differs."""
     head = f"  {'package':<16}" + "".join(f"{title:>16}" for title in MEASURES.values())
     lines = [head]
     for package, numbers in measured.numbers.items():
-        cells = []
-        for name in MEASURES:
-            value, budget = numbers.get(name), budget_of(data, package, name)
-            text = _cell(value)
-            if value is not None and budget is not None and value != budget:
-                text += f" ({budget})"
-            cells.append(f"{text:>16}")
+        if package not in PACKAGES:
+            continue
+        cells = [f"{_cell(numbers.get(name), budget_of(data, package, name)):>16}" for name in MEASURES]
         lines.append(f"  {package:<16}" + "".join(cells))
+    tree = measured.numbers.get(REPOSITORY, {})
+    if NO_TIMEOUT in tree:
+        lines.append(f"  {REPOSITORY:<16}{_cell(tree[NO_TIMEOUT], budget_of(data, REPOSITORY, NO_TIMEOUT)):>16}"
+                     f"  calls with no timeout, in {' '.join(f'{name}/' for name in CALL_FOLDERS)}")
     lines.append("  A number in brackets is the budget, shown where the measurement differs from it.")
     return lines
 
@@ -513,6 +620,15 @@ def unused_lines(unused: Unused) -> list[str]:
     lines.append(f"and {len(others)} from {VULTURE_LIST_CONFIDENCE}%, to read and outside the budget: "
                  f"{VULTURE_LISTED}. A public name a plugin or a test calls shows here too:")
     lines += [f"  {path}:{line}: {what} ({pct}%)" for path, line, what, pct in others]
+    return lines
+
+
+def untimed_lines(untimed: list[tuple[str, int, str]]) -> list[str]:
+    """The report's list of every call the budget's `repository` number counts (K4)."""
+    lines = [f"calls that start a process with no timeout (K4): {len(untimed)}. A child that never ends holds "
+             f"each run, call, check_call and check_output here forever; Popen takes no timeout, so each "
+             f"is counted, and its wait is read by hand:"]
+    lines += [f"  {path}:{line}: {written}" for path, line, written in untimed]
     return lines
 
 
@@ -616,6 +732,8 @@ def check(root: Path, budget_path: Path, *, strict: bool = False, update: bool =
     print("\n".join(worst(measured.functions)))
     print()
     print("\n".join(unused_lines(measured.unused)))
+    print()
+    print("\n".join(untimed_lines(measured.untimed)))
     print()
 
     if advisory:

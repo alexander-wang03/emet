@@ -6,12 +6,18 @@
 `emet-listen --stats --events PATH` and `emet-talk --stats --events PATH`
 write every `--stats` line a second time as JSON, one object a line, so a
 tool can read a run's numbers without parsing its console. The first line
-is the header, `{"format": "emet-events", "version": "1.0", ...}`; each
+is the header, `{"format": "emet-events", "version": "1.1", ...}`; each
 line after it is a record with a `kind`: `wake` with each per-wake line,
 `turn` with each per-turn line, `footer` with the footer. The records hold
 numbers and verdicts only, never a word anybody said. The contract is
 `releases/v0.5.7/contract.md` section 2.2 and the schema
 `emet-engine/emet_engine/schemas/events-1.schema.json`.
+
+**1.1** (0.5.8) adds a turn's `not_stated`, the stages run by a plugin from
+another package that names no address. What such a stage was handed is
+summed apart from what was sent (`not_stated()`), and a turn or a run that
+handed it something never reads "nothing left the body", as the engine's
+own lines do not. A 1.0 file has no such key and reads as before.
 
 **What this reader holds to.** A header whose `format` is not
 `emet-events`, or whose `version` is not a string of major version 1, is
@@ -43,7 +49,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 __all__ = ["FORMAT", "MAJOR", "KINDS", "EventsError", "EventsFile", "read", "gaps", "tokens",
-           "on_this_machine", "sent", "summary", "summary_lines", "main"]
+           "on_this_machine", "sent", "not_stated", "summary", "summary_lines", "main"]
 
 #: The header's `format`.
 FORMAT = "emet-events"
@@ -202,23 +208,54 @@ def sent(turns: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+#: Each stage as the engine's lines name it when its plugin names no
+#: address (`emet_engine.metrics.STAGE_NAMES`, copied, since this reader
+#: runs on a bare Python).
+STAGE_NAMES = {"stt": "the transcriber", "llm": "the language model", "voice": "the voice"}
+
+
+def not_stated(turns: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the turns handed to each stage their `not_stated` names, summed
+    per stage in the footer's `not_stated` form, by the engine's rule
+    (`TurnRecord.handed`): a stage with a host is counted where it was sent,
+    and an amount of 0 adds nothing. A 1.0 turn has no `not_stated` and
+    adds nothing."""
+    totals: dict[str, float] = {}
+    for turn in turns:
+        named = turn.get("not_stated")
+        if not isinstance(named, list):
+            continue
+        for stage, host_key, amount_key, _name in _STAGES:
+            amount = _numbers([turn], amount_key)
+            if stage in named and turn.get(host_key) is None and amount and amount[0] > 0:
+                totals[stage] = totals.get(stage, 0.0) + amount[0]
+    return [{"stage": stage, name: round(totals[stage], 3) if name == "audio_s" else int(totals[stage])}
+            for stage, _host_key, _amount_key, name in _STAGES if stage in totals]
+
+
 def summary(events: EventsFile) -> dict[str, Any]:
-    """The run's turns, gap, tokens and what was sent, summed from its turn records."""
+    """The run's turns, gap, tokens, what was sent, and what stages whose
+    plugin names no address were handed, summed from its turn records."""
     turns = events.turns
-    return {"turns": len(turns), "gap": gaps(turns), "tokens": tokens(turns), "sent": sent(turns)}
+    return {"turns": len(turns), "gap": gaps(turns), "tokens": tokens(turns), "sent": sent(turns),
+            "not_stated": not_stated(turns)}
 
 
 # ------------------------------------------------------------------ printing
 
 
-def _sent_text(entries: list[dict[str, Any]]) -> str:
-    parts = []
-    for e in entries:
-        if "audio_s" in e:
-            parts.append(f"{e['audio_s']:.1f} s of audio to {e['host']}")
-        else:
-            parts.append(f"{e['chars']} characters to {e['host']}")
-    return ", ".join(parts) if parts else "nothing left the body"
+def _amount_text(e: dict[str, Any]) -> str:
+    return f"{e['audio_s']:.1f} s of audio" if "audio_s" in e else f"{e['chars']} characters"
+
+
+def _sent_text(entries: list[dict[str, Any]], handed: list[dict[str, Any]] | None = None) -> str:
+    """What was sent, then each stage whose plugin names no address with
+    what it was handed, as the engine's lines say them; "nothing left the
+    body" only when there is neither."""
+    parts = [", ".join(f"{_amount_text(e)} to {e['host']}" for e in entries)] if entries else []
+    parts += [f"{_amount_text(e)} to {STAGE_NAMES.get(e['stage'], e['stage'])}, where it sends is not stated"
+              for e in handed or []]
+    return "; ".join(parts) if parts else "nothing left the body"
 
 
 def _tokens_text(tin: int | None, tout: int | None, word: str = "") -> str | None:
@@ -241,7 +278,7 @@ def _turn_line(turn: dict[str, Any]) -> str:
     counted = _tokens_text(_side([turn], "input_tokens"), _side([turn], "output_tokens"), " tokens")
     if counted is not None:
         bits.append(counted)
-    bits.append(_sent_text(sent([turn])))
+    bits.append(_sent_text(sent([turn]), not_stated([turn])))
     return f"  turn {turn.get('turn')}  {turn.get('outcome')}: " + "; ".join(bits)
 
 
@@ -261,7 +298,7 @@ def summary_lines(events: EventsFile) -> list[str]:
     tok = s["tokens"]
     lines.append("  tokens    " + (f"{_tokens_text(tok['in'], tok['out'])}   ({tok['n']} turn(s) that counted them)"
                                    if tok else "none counted"))
-    lines.append(f"  sent      {_sent_text(s['sent'])}")
+    lines.append(f"  sent      {_sent_text(s['sent'], s['not_stated'])}")
     if events.footer is None:
         lines.append("  (no footer: the run stopped before it printed one)")
     return lines

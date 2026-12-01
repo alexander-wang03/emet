@@ -125,6 +125,19 @@ firing.
 place each take's words in the voice bank. Its one added word, "octopuses", is
 spelled from CMUdict's own "octopus" and "campuses".
 
+`tools/bank/nearmiss.py` reads CMUdict (`cmudict-en-us.dict`) and the US
+English language model (`en-us.lm.bin`) as pocketsphinx 5.1.1 installs them,
+to list the words one phone edit from each word of the wake phrase and to
+order each sound's words by unigram probability.
+`tools/bank/generated/nearmiss.json` holds the 60 words it chose with their
+CMUdict phones. The files of the win_amd64 wheel hold two licence grants
+(read 2026-12-01, its compiled module included): CMU's BSD-2-Clause
+`LICENSE`, repeated at the head of `pocketsphinx/__init__.py`,
+and in `pocketsphinx/model/en-us/en-us/README` a BSD-2-Clause notice by
+Alpha Cephei Inc. (2015) for the acoustic model in that folder, which
+`nearmiss.py` does not read. The dictionary and the language model it reads
+sit one folder up, in `model/en-us/`, and carry no notice of their own.
+
 ---
 
 ## Piper, and the LJ Speech voice
@@ -815,6 +828,109 @@ the phase `sin(2*pi*f1*T/L*(exp(t*L/T)-1))` and `L = ln(f2/f1)`, in
 [`tools/bank/sweep.py`](tools/bank/sweep.py). The paper is paywalled and was
 not read, so the formula is the method's usual form, and no licence was
 read; a test holds the sweep's frequency to `f1*(f2/f1)**(t/T)` within 6%.
+
+## sherpa-onnx, its keyword model, and the alsa-lib its Linux wheel carries
+
+**The k2-fsa project (Next-gen Kaldi).** sherpa-onnx, speech recognition,
+keyword spotting and synthesis on ONNX Runtime.
+<https://github.com/k2-fsa/sherpa-onnx>, **Apache-2.0** (the package
+`sherpa-onnx` 2.0.3, 2026-11-22; its wheel's `LICENSE`, read 2026-12-01). It
+requires `sherpa-onnx-core` 2.0.3, **Apache-2.0** by its PyPI metadata
+(`License: Apache-2.0`, verified 2026-12-01), whose wheel carries no licence
+file. That wheel carries its own ONNX Runtime as `libonnxruntime.so`
+(Microsoft, **MIT** by the `onnxruntime` package's PyPI metadata, verified
+2026-12-01), with no MIT notice in the wheel. The opt-in wake engine
+([`emet_hal/sherpa_onnx_wake.py`](emet-hal/emet_hal/sherpa_onnx_wake.py))
+uses it as a dependency behind `emet-hal[sherpa]`. Taken beyond the
+dependency: the arithmetic that puts a keyword's token frames back on the
+stream's clock after the spotter resets itself, from reading
+`keyword-spotter-transducer-impl.h` and `transducer-keyword-decoder.cc`, and
+the keywords line format (`tokens :boost #threshold @phrase`) from
+`sherpa-onnx/csrc/utils.cc` (both read for 0.5.5,
+`releases/v0.5.5/wake-3m-2026-10-27/method.md`).
+
+**The k2-fsa project.** `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20`, a
+Chinese and English keyword model from sherpa-onnx's `kws-models` release
+(archive sha256 68447f4f). Its ModelScope card says **Apache-2.0**; its
+training data is stated nowhere, on the card (description and datasets empty)
+or in sherpa-onnx's documentation (read 2026-12-01). The owner downloads it;
+Emet does not ship it or make it a default (0.5.8-D3). The spelling of "emet"
+in its phones, `EH1 M AH0`, and the operating point, threshold 0.1 and boost
+1.5, were measured on this project's recordings in 0.5.5.
+
+**The ALSA project.** alsa-lib 1.2.12, **LGPL-2.1-or-later**, carried inside
+sherpa-onnx's Linux wheel as `sherpa_onnx.libs/libasound-eeac1cd9.so.2.0.0`,
+a shared library the binding links, with no LGPL notice in the wheel. pip
+installs it with the opt-in extra; Emet never copies or ships it. The
+maintainer allowed it as an exception on 2026-12-01 (0.5.8-D4), changing
+E55's answer of 2026-11-26; recorded in `tools/licences.json`.
+
+## alsa-utils' amixer
+
+**The ALSA project.** alsa-utils, `amixer/amixer.c`,
+<https://github.com/alsa-project/alsa-utils> (master, read 2026-12-01),
+**GPL-2.0-or-later** by the file's own header, "either version 2 of the
+License, or (at your option) any later version" (verified 2026-12-01; the
+GitHub API names the repository's `COPYING` `GPL-2.0`). Its `scontents`
+output is parsed and no code of it is used: the capture capability names
+(`cvolume`, `cswitch`, `cenum`, and `Capture channels:`) were read from
+`show_selem`, so the `--stats` footer
+([`emet_engine/board.py`](emet-engine/emet_engine/board.py)) finds the
+controls that can capture. The shape of an enumerated control, `Items:` and
+`ItemN:` lines and no channel line, was read there too, so the footer says
+a card whose only capture control is one has no level or switch value.
+
+## Confusable keywords and prefix bias
+
+**Pai Zhu, Quan Wang, Dhruuv Agarwal and Kurt Partridge.** *LLM-Synth4KWS:
+Scalable Automatic Generation and Synthesis of Confusable Data for Custom
+Keyword Spotting.* arXiv:2505.22995, 2025 (Interspeech 2025 by the survey of
+2026-11-25; the record verified 2026-12-01 on export.arxiv.org). An idea, no
+text or code: confusable negatives said by a voice. In
+[`tools/bank/nearmiss.py`](tools/bank/nearmiss.py) the pronouncing
+dictionary lists them where the paper's language model does. The paper's
+licence was not read (unverified).
+
+**Yi Liu, Chuan-Che Huang and Xiao Quan.** *No Word Left Behind: Mitigating
+Prefix Bias in Open-Vocabulary Keyword Spotting.* arXiv:2602.08930, 2026 (the
+record verified 2026-12-01 on export.arxiv.org). An idea, no text or code:
+prefix bias, so `nearmiss.py --count` splits its count by the place of the
+edit in the phrase. The paper's licence was not read (unverified).
+
+## WK4's public negatives, and how they are counted
+
+Data and ideas behind WK4's false-wake counts
+(`releases/v0.5.8/evidence/wk4/`, outside the repository) and the
+`negatives-2026-12-01` asset in emet-testaudio. Nothing from them is in the
+repository. Licences read on each source's OpenSLR page on 2026-12-01.
+
+- **LibriSpeech**: Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev
+  Khudanpur, "LibriSpeech: an ASR corpus based on public domain audio
+  books", ICASSP 2015, <https://www.openslr.org/12/>, **CC BY 4.0**.
+  dev-clean and test-clean, joined by chapter; test-clean convolved with
+  simulated rooms.
+- **OpenSLR 28's simulated room responses**: Tom Ko, Vijayaditya Peddinti,
+  Daniel Povey, Michael L. Seltzer and Sanjeev Khudanpur, their ICASSP 2017
+  paper on data augmentation of reverberant speech for speech recognition
+  (its title holds a word `tools/check_style.py` bars, so it is described
+  here), <https://www.openslr.org/28/>, **Apache-2.0** by its page. 87
+  responses, unchanged; the archive's real responses and noises are not used.
+- **MUSAN**: David Snyder, Guoguo Chen and Daniel Povey, "MUSAN: A Music,
+  Speech, and Noise Corpus", 2015, arXiv:1510.08484,
+  <https://www.openslr.org/17/>, **CC BY 4.0** by its page. 28 speech files,
+  public domain by MUSAN's own LICENSE files; 9 Free Music Archive tracks
+  by Airglow and Alec's Band, under an "Attribution License" by MUSAN's
+  `music/fma/LICENSE`.
+- **The DET curve**: Alvin Martin, George Doddington, Terri Kamm, Mark
+  Ordowski and Mark Przybocki, "The DET curve in assessment of detection
+  task performance", Eurospeech 1997, 1895 to 1898,
+  doi:10.21437/Eurospeech.1997-504. An idea.
+- **The intervals**: Edwin B. Wilson, "Probable Inference, the Law of
+  Succession, and Statistical Inference", JASA 22(158), 209 to 212, 1927,
+  doi:10.1080/01621459.1927.10502953 (recall); F. Garwood, "Fiducial Limits
+  for the Poisson Distribution", Biometrika 28(3/4), 437 to 442, 1936,
+  doi:10.2307/2333958 (false wakes an hour). Ideas; the records read
+  through Crossref on 2026-12-01, the papers unopened.
 
 ---
 

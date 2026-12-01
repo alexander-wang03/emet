@@ -74,7 +74,7 @@ def test_the_sums_are_the_footers_over_the_turn_records(tmp_path):
 
 def test_no_gap_no_count_and_nothing_sent_read_as_none(tmp_path):
     events = events_file.read(write(tmp_path / "run.jsonl", [HEADER, turn(1, None, outcome="no_speech")]))
-    assert events_file.summary(events) == {"turns": 1, "gap": None, "tokens": None, "sent": []}
+    assert events_file.summary(events) == {"turns": 1, "gap": None, "tokens": None, "sent": [], "not_stated": []}
     lines = events_file.summary_lines(events)
     assert "  turn 1  no_speech: gap - (nothing was spoken); nothing left the body" in lines
     assert "  sent      nothing left the body" in lines
@@ -240,6 +240,109 @@ def test_a_host_on_this_machine_is_the_one_the_engine_names(host):
     from emet_engine.metrics import _on_this_machine
 
     assert events_file.on_this_machine(host) == _on_this_machine(host)
+
+
+def test_a_stage_whose_plugin_names_no_address_is_read_as_the_engine_prints_it(tmp_path, capsys):
+    """1.1's `not_stated` (0.5.7's L78, D27): what the stage was handed is
+    summed apart from what was sent, and the lines never say nothing left
+    the body for a turn that handed it something."""
+    run = [{**HEADER, "version": "1.1"},
+           {**turn(1, 2260, audio=3.3, stt="api.deepgram.com", chars=2071), "not_stated": ["llm"]},
+           {**turn(2, 1500, chars=29), "not_stated": ["llm"]},
+           {**turn(3, 1500, chars=0), "not_stated": ["llm"]},
+           {**turn(4, 1500, audio=1.0, chars=7, llm="api.openai.com"), "not_stated": ["stt", "llm"]}]
+    events = events_file.read(write(tmp_path / "run.jsonl", run))
+    s = events_file.summary(events)
+    assert s["not_stated"] == [{"stage": "stt", "audio_s": 1.0}, {"stage": "llm", "chars": 2100}]
+    assert s["sent"] == [{"stage": "stt", "host": "api.deepgram.com", "audio_s": 3.3},
+                         {"stage": "llm", "host": "api.openai.com", "chars": 7}]
+    lines = events_file.summary_lines(events)
+    assert lines[1:5] == [
+        "  turn 1  answered: gap 2260 ms; 3.3 s of audio to api.deepgram.com; "
+        "2071 characters to the language model, where it sends is not stated",
+        "  turn 2  answered: gap 1500 ms; 29 characters to the language model, where it sends is not stated",
+        "  turn 3  answered: gap 1500 ms; nothing left the body",
+        "  turn 4  answered: gap 1500 ms; 7 characters to api.openai.com; "
+        "1.0 s of audio to the transcriber, where it sends is not stated",
+    ]
+    assert lines[-2] == ("  sent      3.3 s of audio to api.deepgram.com, 7 characters to api.openai.com; "
+                         "1.0 s of audio to the transcriber, where it sends is not stated; "
+                         "2100 characters to the language model, where it sends is not stated")
+    assert not any("nothing left the body" in line for line in lines if not line.startswith("  turn 3 "))
+
+
+def test_the_engines_not_stated_and_the_readers_sum_agree(tmp_path):
+    """The footer record's `not_stated`, summed by the engine, and the
+    reader's sum of the same file's turns."""
+    from emet_engine.events import EventWriter
+    from emet_engine.metrics import STAGE_NAMES, SessionStats, TurnRecord
+
+    assert events_file.STAGE_NAMES == STAGE_NAMES
+    stats = SessionStats()
+    stats.not_stated = ("stt", "voice")
+    path = tmp_path / "engine.jsonl"
+    with EventWriter(path, "emet-listen", clock=lambda: 1.0) as writer:
+        for n in (1, 2, 3):
+            record = TurnRecord(turn=n, stt_audio_s=1.25 * n, llm_chars=10 * n, llm_host="api.openai.com",
+                                voice_chars=0 if n == 2 else 7 * n)
+            stats.record_turn(record)
+            writer.turn(record)
+        writer.footer(stats, live=False, board_start=None, board_end=None)
+    events = events_file.read(path)
+    assert events.header["version"] == "1.1"
+    assert events.footer["not_stated"] == events_file.summary(events)["not_stated"] == [
+        {"stage": "stt", "audio_s": 7.5}, {"stage": "voice", "chars": 28}]
+
+
+#: What `amixer -c 3 scontents` printed on the reference body (2026-12-01),
+#: and two shapes it has no card for, written from `show_selem` in
+#: alsa-utils' `amixer/amixer.c` (master, read 2026-12-01) and read from no
+#: device: a two-channel capture control, and an enumeration, which prints
+#: no channel, so both readers give None.
+CAPTURE_PRINTED = {
+    "reference body": (
+        "Simple mixer control 'Mic',0\n  Capabilities: cvolume cvolume-joined cswitch cswitch-joined\n"
+        "  Capture channels: Mono\n  Limits: Capture 0 - 16\n  Mono: Capture 16 [100%] [23.81dB] [on]\n"
+        "Simple mixer control 'Auto Gain Control',0\n  Capabilities: pswitch pswitch-joined\n"
+        "  Playback channels: Mono\n  Mono: Playback [on]\n",
+        "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]",
+    ),
+    "stereo": (
+        "Simple mixer control 'Capture',0\n  Capabilities: cvolume cswitch\n"
+        "  Capture channels: Front Left - Front Right\n  Limits: Capture 0 - 63\n"
+        "  Front Left: Capture 39 [62%] [12.00dB] [on]\n  Front Right: Capture 39 [62%] [12.00dB] [on]\n",
+        "Capture: Capture 39 [62%] [12.00dB] [on]; Capture: Capture 39 [62%] [12.00dB] [on]",
+    ),
+    "enumeration": (
+        "Simple mixer control 'Input Source',0\n  Capabilities: cenum\n  Items: 'Mic' 'Line'\n  Item0: 'Mic'\n",
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", list(CAPTURE_PRINTED))
+def test_the_footers_capture_text_is_the_manifests_capture_level(monkeypatch, shape):
+    """AF1 stage 1: the engine's port of `read_capture_level` (0.5.8's
+    contract) and `tools/bank/record.py`'s own make the same text of the
+    reference body's card 3, and of a stereo card and an enumeration, so a
+    footer and a manifest compare as text."""
+    import importlib.util
+
+    from emet_engine import board
+
+    printed, want = CAPTURE_PRINTED[shape]
+    bank = TOOLS / "bank"
+    sys.path.insert(0, str(bank))
+    try:
+        spec = importlib.util.spec_from_file_location("a9_record", bank / "record.py")
+        record = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "a9_record", record)
+        spec.loader.exec_module(record)
+    finally:
+        sys.path.remove(str(bank))
+    monkeypatch.setattr(record.shutil, "which", lambda name: "/usr/bin/amixer")
+    monkeypatch.setattr(record.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, printed, ""))
+    assert record.read_capture_level("plughw:CARD=Device,DEV=0") == board.capture_controls(printed) == want
 
 
 @pytest.mark.parametrize("tin, tout", [(None, 18), (967, None)], ids=["no-input-counted", "no-output-counted"])

@@ -73,6 +73,14 @@ parts. `full` is all of them. `small` is one recording a condition, the
 part and the voice both stepping with the condition, so it says every
 phrase once and is a subset of `full`, file for file.
 
+**A set with its own phrases.** A set in `sets.json` may name a phrase
+list of its own beside the others (`"phrases": "nearmiss.json"`, WK2's
+near misses, which `nearmiss.py` writes). It says that list in place of
+`phrases.json`, so adding one moves no recording of `small` or `full`. It
+may give its own `parts` and `version`; its recordings are named
+`gen-<set>-...`, its manifests give the list's sha256 under the list's
+own name, and its goldens are in `golden/generated/<set>/`.
+
 numpy, when present, is the only package outside the standard library.
 """
 
@@ -544,6 +552,36 @@ def _read_json(path: Path) -> Any:
         raise GenerateError(f"{path}: not readable JSON: {exc}") from None
 
 
+#: A set's own phrase list is a file beside the others, named by this.
+APART = re.compile(r"[a-z][a-z0-9-]*\.json")
+
+
+def phrase_problems(phrases: dict[str, Any], name: str = "phrases") -> list[str]:
+    """Every problem with one phrase list, each said as `name: ...`."""
+    out: list[str] = []
+    ids: set[str] = set()
+    for group in phrases.get("groups") or []:
+        gid = group.get("id")
+        if group.get("kind") not in bank_files.TAKE_KINDS:
+            out.append(f"{name}: group {gid}'s kind is one of the bank's take kinds")
+        if not isinstance(group.get("slot_s"), (int, float)) or group["slot_s"] <= 0:
+            out.append(f"{name}: group {gid} gives each take a slot_s above 0")
+        if not isinstance(group.get("source"), str) or not group["source"]:
+            out.append(f"{name}: group {gid} says where in the repository its texts are")
+        for phrase in group.get("phrases") or []:
+            pid = phrase.get("id")
+            if pid in ids or not isinstance(pid, str):
+                out.append(f"{name}: the id {pid!r} is used twice or is no text")
+            ids.add(pid)
+            if not isinstance(phrase.get("text"), str) or not phrase["text"].strip():
+                out.append(f"{name}: {pid} has no text")
+            if phrase.get("ends") not in (None, ".", "?", "!"):
+                out.append(f"{name}: {pid}'s ends is one of . ? !")
+    if not ids:
+        out.append(f"{name}: no phrase is listed")
+    return out
+
+
 def input_problems(inputs: dict[str, Any]) -> list[str]:
     """Every problem with the room, phrase and set lists; the voice list is
     `check.voice_list_problems`'s."""
@@ -575,26 +613,7 @@ def input_problems(inputs: dict[str, Any]) -> list[str]:
         out.append("rooms: no condition is listed")
     if not isinstance(rooms.get("gain_at_1m_q15"), int) or not 0 < rooms["gain_at_1m_q15"] <= ONE:
         out.append("rooms: gain_at_1m_q15 is a whole number from 1 to 32768")
-    ids: set[str] = set()
-    for group in phrases.get("groups") or []:
-        gid = group.get("id")
-        if group.get("kind") not in bank_files.TAKE_KINDS:
-            out.append(f"phrases: group {gid}'s kind is one of the bank's take kinds")
-        if not isinstance(group.get("slot_s"), (int, float)) or group["slot_s"] <= 0:
-            out.append(f"phrases: group {gid} gives each take a slot_s above 0")
-        if not isinstance(group.get("source"), str) or not group["source"]:
-            out.append(f"phrases: group {gid} says where in the repository its texts are")
-        for phrase in group.get("phrases") or []:
-            pid = phrase.get("id")
-            if pid in ids or not isinstance(pid, str):
-                out.append(f"phrases: the id {pid!r} is used twice or is no text")
-            ids.add(pid)
-            if not isinstance(phrase.get("text"), str) or not phrase["text"].strip():
-                out.append(f"phrases: {pid} has no text")
-            if phrase.get("ends") not in (None, ".", "?", "!"):
-                out.append(f"phrases: {pid}'s ends is one of . ? !")
-    if not ids:
-        out.append("phrases: no phrase is listed")
+    out.extend(phrase_problems(phrases))
     if not isinstance(sets.get("seed"), int):
         out.append("sets: seed is a whole number")
     if not isinstance(sets.get("parts"), int) or sets.get("parts", 0) < 1:
@@ -609,13 +628,27 @@ def input_problems(inputs: dict[str, Any]) -> list[str]:
     for name, rule in (sets.get("sets") or {}).items():
         if not isinstance(rule, dict) or rule.get("rule") not in RULES:
             out.append(f"sets: {name}'s rule is one of {', '.join(RULES)}")
+            continue
+        if "phrases" in rule and (not isinstance(rule["phrases"], str) or not APART.fullmatch(rule["phrases"])
+                                  or rule["phrases"][: -len(".json")] in INPUTS):
+            out.append(f"sets: {name}'s phrases is a list's file name beside the others, such as nearmiss.json, "
+                       "and none of the four lists")
+        if "parts" in rule and (not isinstance(rule["parts"], int) or isinstance(rule["parts"], bool)
+                                or rule["parts"] < 1):
+            out.append(f"sets: {name}'s parts is a whole number, 1 or more")
+        if "version" in rule and not (isinstance(rule["version"], str) and bank_check.DATE.match(rule["version"])):
+            out.append(f"sets: {name}'s version is its date, YYYY-MM-DD")
+        if ("parts" in rule or "version" in rule) and "phrases" not in rule:
+            out.append(f"sets: {name} gives its own parts or version, which only a set with its own phrases may, "
+                       "so a set of phrases.json stays a subset of the full set")
     if not sets.get("sets"):
         out.append("sets: no set is listed")
     return out
 
 
 def load_inputs(data: Path = DATA) -> dict[str, Any]:
-    """The four lists, each checked. A list with a problem builds nothing."""
+    """The four lists, each checked, and the phrase list of each set that
+    names its own. A list with a problem builds nothing."""
     inputs: dict[str, Any] = {}
     for name, fmt in INPUTS.items():
         doc = _read_json(Path(data) / f"{name}.json")
@@ -626,7 +659,67 @@ def load_inputs(data: Path = DATA) -> dict[str, Any]:
     found = bank_check.voice_list_problems(inputs["voices"]) + input_problems(inputs)
     if found:
         raise GenerateError("the lists under generated/ are unsound: " + "; ".join(found))
+    inputs["lists"] = {None: ("phrases", inputs["phrases"], inputs["sha256"]["phrases"])}
+    for set_name, rule in inputs["sets"]["sets"].items():
+        if "phrases" not in rule:
+            continue
+        path = Path(data) / rule["phrases"]
+        doc = _read_json(path)
+        if not isinstance(doc, dict) or doc.get("format") != INPUTS["phrases"]:
+            raise GenerateError(f"{path}: its format is not {INPUTS['phrases']!r}")
+        found = phrase_problems(doc, rule["phrases"][: -len(".json")])
+        if found:
+            raise GenerateError("the lists under generated/ are unsound: " + "; ".join(found))
+        inputs["lists"][set_name] = (rule["phrases"][: -len(".json")], doc, text_sha256(path))
     return inputs
+
+
+def for_set(inputs: dict[str, Any], set_name: str) -> dict[str, Any]:
+    """The lists as one set reads them.
+
+    A set that names its own phrase list (`phrases` in sets.json) says that
+    list in place of phrases.json, and its manifests give that list's
+    sha256 under its own name; every other set says phrases.json."""
+    rule = (inputs["sets"].get("sets") or {}).get(set_name) or {}
+    want = set_name if rule.get("phrases") else None
+    if inputs.get("phrases_of") == want or "lists" not in inputs:
+        return inputs
+    name, doc, digest = inputs["lists"][want]
+    sha = {(name if key == "phrases" else key): (digest if key == "phrases" else value)
+           for key, value in _base_sha(inputs).items()}
+    return {**inputs, "phrases": doc, "sha256": sha, "phrases_of": want}
+
+
+def _base_sha(inputs: dict[str, Any]) -> dict[str, str]:
+    """The four lists' sha256, with phrases.json's under `phrases`."""
+    base = {key: value for key, value in inputs["sha256"].items() if key in INPUTS}
+    base["phrases"] = inputs["lists"][None][2]
+    return {key: base[key] for key in INPUTS}
+
+
+def apart(inputs: dict[str, Any], set_name: str) -> bool:
+    """Whether the set says a phrase list of its own."""
+    return bool(((inputs["sets"].get("sets") or {}).get(set_name) or {}).get("phrases"))
+
+
+def set_parts(inputs: dict[str, Any], set_name: str) -> int:
+    return int(inputs["sets"]["sets"][set_name].get("parts", inputs["sets"]["parts"]))
+
+
+def set_version(inputs: dict[str, Any], set_name: str) -> str:
+    """The set's date, its manifests' recorded date and its asset's name."""
+    return str(inputs["sets"]["sets"][set_name].get("version", inputs["sets"]["version"]))
+
+
+def recording_prefix(inputs: dict[str, Any], set_name: str) -> str:
+    """`gen`, or `gen-<set>` for a set with its own phrases, so no two sets share a recording's name."""
+    return f"gen-{set_name}" if apart(inputs, set_name) else "gen"
+
+
+def golden_dir(inputs: dict[str, Any], set_name: str) -> str:
+    """Where a set's goldens are, from the repository's emet/ folder: a set
+    with its own phrases has a folder of its own under the generated one."""
+    return f"tools/bank/golden/generated/{set_name}" if apart(inputs, set_name) else "tools/bank/golden/generated"
 
 
 def spoken(piece: str, end: str, say_as: dict[str, str]) -> str:
@@ -667,11 +760,13 @@ def cells(inputs: dict[str, Any], set_name: str) -> list[tuple[int, int, int]]:
     """The recordings of a set, each as (voice, condition, part) numbers.
 
     `every-cell` is all of them. `one-a-condition` is one a condition, the
-    part and the voice stepping with it, so it is a subset of the other."""
+    part and the voice stepping with it, so it is a subset of the other.
+    The parts are the set's own when it gives them."""
     sets = inputs["sets"]
     if set_name not in sets["sets"]:
         raise GenerateError(f"no set is called {set_name!r}; the list has {', '.join(sets['sets'])}")
-    voices, conditions, parts = len(inputs["voices"]["voices"]), len(inputs["rooms"]["conditions"]), sets["parts"]
+    voices, conditions = len(inputs["voices"]["voices"]), len(inputs["rooms"]["conditions"])
+    parts = set_parts(inputs, set_name)
     if sets["sets"][set_name]["rule"] == "one-a-condition":
         return [(j % voices, j, j % parts) for j in range(conditions)]
     return [(i, j, k) for i in range(voices) for j in range(conditions) for k in range(parts)]
@@ -679,9 +774,12 @@ def cells(inputs: dict[str, Any], set_name: str) -> list[tuple[int, int, int]]:
 
 def plan(inputs: dict[str, Any], set_name: str) -> list[dict[str, Any]]:
     """Each recording of a set and its takes, from the lists and nothing else."""
+    cells(inputs, set_name)  # a set the list does not have is refused before its lists are read
+    inputs = for_set(inputs, set_name)
     sets, say_as = inputs["sets"], inputs["phrases"].get("say_as") or {}
     voices, conditions = inputs["voices"]["voices"], inputs["rooms"]["conditions"]
-    scales, parts = sets["length_scales"], sets["parts"]
+    scales, parts = sets["length_scales"], set_parts(inputs, set_name)
+    prefix = recording_prefix(inputs, set_name)
     phrases = numbered_phrases(inputs)
     out = []
     for i, j, k in cells(inputs, set_name):
@@ -697,7 +795,7 @@ def plan(inputs: dict[str, Any], set_name: str) -> list[dict[str, Any]]:
                 "length_scale": scales[(number + i + j) % len(scales)],
                 "segments": segments(group, phrase, say_as),
             })
-        out.append({"id": f"gen-{voices[i]['id']}-{conditions[j]['id']}-{k + 1}", "voice": voices[i],
+        out.append({"id": f"{prefix}-{voices[i]['id']}-{conditions[j]['id']}-{k + 1}", "voice": voices[i],
                     "condition": conditions[j], "part": k + 1, "takes": takes})
     return out
 
@@ -962,7 +1060,8 @@ def build(out: Path, set_name: str, inputs: dict[str, Any],
     if out.exists() and any(out.iterdir()):
         raise GenerateError(f"{out} is not empty: a bank is built into a new folder and never over one")
     recordings = plan(inputs, set_name)
-    sets, rooms = inputs["sets"], inputs["rooms"]
+    inputs = for_set(inputs, set_name)
+    sets, rooms, version = inputs["sets"], inputs["rooms"], set_version(inputs, set_name)
     seed, lead = sets["seed"], int(round(float(sets["lead_s"]) * RATE))
     engine = {**engine, "noise_scale": 0, "noise_w_scale": 0,
               "sentence_silence_s": float(sets.get("sentence_silence_s", 0.2))}
@@ -1055,7 +1154,7 @@ def build(out: Path, set_name: str, inputs: dict[str, Any],
         doc = {
             "format": bank_files.FORMATS["manifest"], "id": rec["id"], "path": f"audio/{rec['id']}.wav",
             "sha256": bank_files.sha256_file(wav), "sample_rate": RATE, "channels": 1, "bits": 16,
-            "frames": frames, "duration_s": round(frames / RATE, 6), "recorded": sets["version"],
+            "frames": frames, "duration_s": round(frames / RATE, 6), "recorded": version,
             "start_time": None, "device": None, "capture_level": None, "room": cond["room"],
             "position": f"simulated, condition {cond['id']}", "distance": cond["distance"],
             "distance_m": responses[cond["id"]]["record"]["distance_m"], "facing": None,
@@ -1086,7 +1185,7 @@ def build(out: Path, set_name: str, inputs: dict[str, Any],
     used_rooms = {rec["condition"]["room"] for rec in recordings}
     used_voices = {rec["voice"]["id"]: rec["voice"] for rec in recordings}
     bank = {
-        "format": bank_files.FORMATS["bank"], "version": sets["version"], "files": files,
+        "format": bank_files.FORMATS["bank"], "version": version, "files": files,
         "rooms": {rid: {"description": room["description"], "size_m": room["size_m"],
                         "absorption": room["absorption"]}
                   for rid, room in rooms["rooms"].items() if rid in used_rooms},
@@ -1195,9 +1294,9 @@ REPLAY = """\
 ```sh
 {bank_is}
 python tools/bank/check.py BANK
-python tools/bank/replay.py BANK --golden tools/bank/golden/generated
+python tools/bank/replay.py BANK --golden {golden}
 # On a platform with no goldens yet: write them, and return them in a pull request.
-python tools/bank/replay.py BANK --golden tools/bank/golden/generated --update --platform PLATFORM
+python tools/bank/replay.py BANK --golden {golden} --update --platform PLATFORM
 ```"""
 
 
@@ -1218,16 +1317,26 @@ def datasheet(inputs: dict[str, Any], recordings: list[dict[str, Any]], facts: d
     CITATIONS.md): what it is for, what it holds, how it was made, how to
     rebuild it. It names no path of the machine that built it."""
     summary, engine, tools = facts["summary"], facts["engine"], facts["tools"]
+    inputs = for_set(inputs, summary["set"])
     sets, voices = inputs["sets"], inputs["voices"]
     used = {rec["voice"]["id"]: rec["voice"] for rec in recordings}
-    rule = sets["sets"][summary["set"]]
-    bank_is = BANK_IS.format(set=summary["set"], version=sets["version"])
+    rule, version = sets["sets"][summary["set"]], set_version(inputs, summary["set"])
+    golden = golden_dir(inputs, summary["set"])
+    listed = f"generated/{rule['phrases']}" if apart(inputs, summary["set"]) else "generated/phrases.json"
+    bank_is = BANK_IS.format(set=summary["set"], version=version)
+    if apart(inputs, summary["set"]):
+        made_by = (f"It says `tools/bank/{listed}` in place of `tools/bank/generated/phrases.json`, through the "
+                   "same voices, rooms and `tools/bank/generate.py`'s `plan`, never by hand; its recordings are "
+                   f"named `{recording_prefix(inputs, summary['set'])}-...`, so none is another set's.")
+    else:
+        made_by = ("Every set comes from the same lists by `tools/bank/generate.py`'s `plan`, never by hand; the "
+                   "small set's recordings are each one of the full set's, byte for byte.")
     out = [
-        f"# The generated bank's {summary['set']} set, version {sets['version']}",
+        f"# The generated bank's {summary['set']} set, version {version}",
         "",
         "Speech made by Piper from public voices, played through simulated rooms, for screening a change to "
         "Emet's listening path. Anyone may rebuild it and replay it, and hold it to the goldens in the Emet "
-        "repository's `tools/bank/golden/generated/` on a platform that has them (below). It holds no recording "
+        f"repository's `{golden}/` on a platform that has them (below). It holds no recording "
         "of a person: every speaker is a generated voice, an id starting `g`, whose record in `voices/` stands "
         "where a person's consent file stands. Each voice is a model trained on recordings of real readers, "
         "and `ATTRIBUTION.md` credits each voice's dataset.",
@@ -1245,8 +1354,7 @@ def datasheet(inputs: dict[str, Any], recordings: list[dict[str, Any]], facts: d
         f"- {summary['recordings']} recordings, {summary['takes']} takes, {summary['seconds'] / 60:.1f} minutes "
         f"of 16 kHz mono 16-bit audio.",
         f"- The `{summary['set']}` set, by the rule `{rule['rule']}`, for {rule.get('for', 'its use')}. "
-        "Every set comes from the same lists by `tools/bank/generate.py`'s `plan`, never by hand; the small "
-        "set's recordings are each one of the full set's, byte for byte.",
+        + made_by,
         f"- Each recording opens with {float(sets['lead_s']):g} s of the room's noise alone, so the wake "
         f"decoder's mean settles before the first take, then one take a slot. A take starts "
         f"{TAKE_OFFSET_S:g} s into its slot, moved on by up to {TAKE_JITTER_S:g} s more by the seed, so the "
@@ -1257,8 +1365,8 @@ def datasheet(inputs: dict[str, Any], recordings: list[dict[str, Any]], facts: d
         "|---|---|---|",
         *[f"| {kind} | {n} | {wake} |" for kind, n, wake in _kinds(recordings)],
         "",
-        "Every text is already in the Emet repository, at the source its group in `tools/bank/generated/"
-        "phrases.json` names; none comes from a private recording. Decoys and talk should not wake it; the "
+        f"Every text is already in the Emet repository, at the source its group in `tools/bank/{listed}` "
+        "names; none comes from a private recording. Decoys and talk should not wake it; the "
         "decoys include near misses of the name.",
         "",
         "### Voices",
@@ -1321,9 +1429,9 @@ def datasheet(inputs: dict[str, Any], recordings: list[dict[str, Any]], facts: d
         "",
         "## Replay it",
         "",
-        REPLAY.format(bank_is=bank_is),
+        REPLAY.format(bank_is=bank_is, golden=golden),
         "",
-        "The goldens are per platform, in `tools/bank/golden/generated/<platform>/` (`win32-amd64`, "
+        f"The goldens are per platform, in `{golden}/<platform>/` (`win32-amd64`, "
         "`linux-x86_64`, `linux-aarch64`), and a platform has them only once a replay there has written them. "
         "On a platform with none, every recording prints `NO GOLDEN` and the replay exits 1: the bank is held "
         "to nothing there until the goldens the last command writes come back to the repository in a pull "

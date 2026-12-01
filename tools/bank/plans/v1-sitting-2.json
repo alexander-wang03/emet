@@ -2,10 +2,13 @@
  "format": "emet-bank-plan/1",
  "id": "v1-sitting-2",
  "title": "Bank v1, sitting 2 of 2: numbers, short answers, pauses and long turns in room A; a TV, facing away, about 5 m; room B near and about 3 m; and a block with the gain control off that holds the room responses",
- "note": "Positions name the distances the design's table gives; write the measured metres into distance_m before the sitting if a tape was used. Each sitting records its own room tone, so either one stands without the other. The second voice's class is left out until someone gives written consent (D7, decided 2026-10-27). Takes with a pause, wake_pause among them, are prompted every 8 s (verification-design.md 5.1); the first sitting, 2026-11-25, prompted wake_pause every 6 s. The block with the gain control off (E13 (a), decided 2026-11-25; ledger L39 of 0.5.7) is the files whose ids end -gain-off, one unbroken stretch from the end of room A into room B. The microphone's automatic gain control is on as the body runs (amixer -c 3, read 2026-10-28), and a swept-sine response assumes a gain that holds still through the sweep, so the room responses are taken inside the block: two sweeps at each of the five talker positions, a-near, a-3m, a-5m, b-near and b-3m (verification-design.md 5.1, \"a 10 s sweep, twice, at each talker position\"). The sweep is sweep-100hz-8khz-10s.wav, written by tools/bank/sweep.py outside the repository, played on the phone at mouth height at one volume. The block also holds the same slots near and at 3 m as files recorded with the gain control on, so AF2 stage 2 can count what the control changes: v1s2-10 and v1s2-17 at 3 m, v1s2-02 and v1s2-19, v1s2-03 and v1s2-20, v1s2-04 and v1s2-21 near. The agent makes the amixer write over SSH while the maintainer attends, puts it back after the block and reads it back; record.py writes each file's capture controls into its manifest's capture_level, so the manifests say which files ran with it off.",
+ "note": "Positions name the distances the design's table gives; record.py asks for the tape's metres at each new place and writes them into each manifest's distance_m, and a number written into a position here is used as it stands. Each sitting records its own room tone, so either one stands without the other. The second voice's class is left out until someone gives written consent (D7, decided 2026-10-27). Takes with a pause, wake_pause among them, are prompted every 8 s (verification-design.md 5.1); the first sitting, 2026-11-25, prompted wake_pause every 6 s. The block with the gain control off (E13 (a), decided 2026-11-25; ledger L39 of 0.5.7) is the files whose ids end -gain-off, one unbroken stretch from the end of room A into room B. The microphone's automatic gain control is on as the body runs (amixer -c 3, read 2026-10-28), and a swept-sine response assumes a gain that holds still through the sweep, so the room responses are taken inside the block: two sweeps at each of the five talker positions, a-near, a-3m, a-5m, b-near and b-3m (verification-design.md 5.1, \"a 10 s sweep, twice, at each talker position\"). The sweep is sweep-100hz-8khz-10s.wav, written by tools/bank/sweep.py outside the repository, played on the phone at mouth height at one volume. The block also holds the same slots near and at 3 m as files recorded with the gain control on, so AF2 stage 2 can count what the control changes: v1s2-10 and v1s2-17 at 3 m, v1s1-19 and v1s2-33 at 3 m across the two sittings, v1s2-02 and v1s2-19, v1s2-03 and v1s2-20, v1s2-04 and v1s2-21 near. record.py sets the control from the plan's capture field, off for each file of the block and on for every other file, reads each write back and records no file whose control reads otherwise, and puts back the state it found when the sitting ends, however it ends (0.5.8-D2 (a), decided 2026-12-01); it writes each file's capture controls into its manifest's capture_level, so the manifests say which files ran with it off. v1s2-31 and v1s2-32 hold the name said three ways, flat, rising and quickly, near and at about 3 m where the maintainer already stands (0.5.8-D1 (a), from his note of 2026-11-28), and v1s2-33 adds 10 one-breath takes at about 3 m to the block (0.5.8-D1 (b)).",
  "made_from": "research/references-2026-10-26/verification-design.md 5.1, the bank v1 table",
  "speaker": "s01",
- "device": "plughw:3,0",
+ "device": "plughw:CARD=Device,DEV=0",
+ "capture": {
+  "Auto Gain Control": "on"
+ },
  "lead_s": 5,
  "retake_slots": 1,
  "positions": {
@@ -436,6 +439,108 @@
    "text": "the sweep, once",
    "question": null,
    "first_sound": null
+  },
+  "ob09": {
+   "kind": "one_breath",
+   "text": "hey emet, hello, are you there",
+   "question": "hello, are you there",
+   "first_sound": "hh"
+  },
+  "ob11": {
+   "kind": "one_breath",
+   "text": "hey emet, four plus four",
+   "question": "four plus four",
+   "first_sound": "f"
+  },
+  "ob14": {
+   "kind": "one_breath",
+   "text": "hey emet, three times three",
+   "question": "three times three",
+   "first_sound": "th"
+  },
+  "ob17": {
+   "kind": "one_breath",
+   "text": "hey emet, set an alarm for seven",
+   "question": "set an alarm for seven",
+   "first_sound": "s"
+  },
+  "ob18": {
+   "kind": "one_breath",
+   "text": "hey emet, say something nice",
+   "question": "say something nice",
+   "first_sound": "s"
+  },
+  "in01": {
+   "kind": "one_breath",
+   "text": "[flat] hey emet, what time is it",
+   "question": "what time is it",
+   "first_sound": "w"
+  },
+  "in02": {
+   "kind": "one_breath",
+   "text": "[rising] hey emet, what time is it",
+   "question": "what time is it",
+   "first_sound": "w"
+  },
+  "in03": {
+   "kind": "one_breath",
+   "text": "[quickly] hey emet, what time is it",
+   "question": "what time is it",
+   "first_sound": "w"
+  },
+  "in04": {
+   "kind": "one_breath",
+   "text": "[flat] hey emet, how far away is the moon",
+   "question": "how far away is the moon",
+   "first_sound": "hh"
+  },
+  "in05": {
+   "kind": "one_breath",
+   "text": "[rising] hey emet, how far away is the moon",
+   "question": "how far away is the moon",
+   "first_sound": "hh"
+  },
+  "in06": {
+   "kind": "one_breath",
+   "text": "[quickly] hey emet, how far away is the moon",
+   "question": "how far away is the moon",
+   "first_sound": "hh"
+  },
+  "in07": {
+   "kind": "one_breath",
+   "text": "[flat] hey emet, tell me a joke",
+   "question": "tell me a joke",
+   "first_sound": "t"
+  },
+  "in08": {
+   "kind": "one_breath",
+   "text": "[rising] hey emet, tell me a joke",
+   "question": "tell me a joke",
+   "first_sound": "t"
+  },
+  "in09": {
+   "kind": "one_breath",
+   "text": "[quickly] hey emet, tell me a joke",
+   "question": "tell me a joke",
+   "first_sound": "t"
+  },
+  "in10": {
+   "kind": "one_breath",
+   "text": "[flat] hey emet, are you awake",
+   "question": "are you awake",
+   "first_sound": "aa"
+  },
+  "in11": {
+   "kind": "one_breath",
+   "text": "[rising] hey emet, are you awake",
+   "question": "are you awake",
+   "first_sound": "aa"
+  },
+  "in12": {
+   "kind": "one_breath",
+   "text": "[quickly] hey emet, are you awake",
+   "question": "are you awake",
+   "first_sound": "aa"
   }
  },
  "files": [
@@ -511,6 +616,26 @@
    "every_s": 35
   },
   {
+   "id": "v1s2-31-a-near-intonation",
+   "at": "a-near",
+   "kind": "takes",
+   "takes": [
+    "in01",
+    "in02",
+    "in03",
+    "in05",
+    "in06",
+    "in04",
+    "in09",
+    "in07",
+    "in08",
+    "in10",
+    "in11",
+    "in12"
+   ],
+   "say": "the name said three ways, each in one breath with its question, as the bracket asks: [flat] level, like a statement; [rising] going up, like a question; [quickly] fast. The bracket is never said"
+  },
+  {
    "id": "v1s2-06-a-near-tv-wake",
    "at": "a-near-tv",
    "kind": "takes",
@@ -577,6 +702,26 @@
     "sh05",
     "sh08"
    ]
+  },
+  {
+   "id": "v1s2-32-a-3m-intonation",
+   "at": "a-3m",
+   "kind": "takes",
+   "takes": [
+    "in12",
+    "in11",
+    "in10",
+    "in08",
+    "in07",
+    "in09",
+    "in04",
+    "in06",
+    "in05",
+    "in03",
+    "in02",
+    "in01"
+   ],
+   "say": "the takes of v1s2-31, in the other order: [flat] level, [rising] going up, [quickly] fast. The bracket is never said"
   },
   {
    "id": "v1s2-11-a-3m-away-wake",
@@ -657,7 +802,10 @@
     "rr"
    ],
    "every_s": 16,
-   "say": "The block with the gain control off starts here (E13). Before Enter, the agent turns the microphone's Auto Gain Control off over SSH and reads it back. Hold the phone at mouth height with sweep-100hz-8khz-10s.wav on it, at one volume for all ten sweeps."
+   "say": "The block with the gain control off starts here (E13). record.py turns the microphone's Auto Gain Control off before this file and reads it back. Hold the phone at mouth height with sweep-100hz-8khz-10s.wav on it, at one volume for all ten sweeps.",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-16-a-3m-room-response-gain-off",
@@ -667,7 +815,10 @@
     "rr",
     "rr"
    ],
-   "every_s": 16
+   "every_s": 16,
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-17-a-3m-numbers-short-2-gain-off",
@@ -682,7 +833,31 @@
     "nu02",
     "nu01"
    ],
-   "say": "the gain control off: the takes of v1s2-10, in the other order"
+   "say": "the gain control off: the takes of v1s2-10, in the other order",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
+  },
+  {
+   "id": "v1s2-33-a-3m-one-breath-gain-off",
+   "at": "a-3m",
+   "kind": "takes",
+   "takes": [
+    "ob18",
+    "ob17",
+    "ob14",
+    "ob13",
+    "ob11",
+    "ob10",
+    "ob09",
+    "ob08",
+    "ob07",
+    "ob06"
+   ],
+   "say": "the gain control off: the takes of v1s1-19, in the other order",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-18-a-near-room-response-gain-off",
@@ -692,7 +867,10 @@
     "rr",
     "rr"
    ],
-   "every_s": 16
+   "every_s": 16,
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-19-a-near-numbers-2-gain-off",
@@ -712,7 +890,10 @@
     "nu02",
     "nu01"
    ],
-   "say": "the gain control off: the takes of v1s2-02, in the other order"
+   "say": "the gain control off: the takes of v1s2-02, in the other order",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-20-a-near-short-2-gain-off",
@@ -732,7 +913,10 @@
     "sh07",
     "sh08"
    ],
-   "say": "the gain control off: the words of v1s2-03"
+   "say": "the gain control off: the words of v1s2-03",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-21-a-near-pauses-2-gain-off",
@@ -746,7 +930,10 @@
     "pa05"
    ],
    "every_s": 8,
-   "say": "the gain control off: the takes of v1s2-04, in the other order"
+   "say": "the gain control off: the takes of v1s2-04, in the other order",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-22-b-3m-room-response-gain-off",
@@ -757,7 +944,10 @@
     "rr"
    ],
    "every_s": 16,
-   "say": "Room B, the robot moved here, the gain control still off"
+   "say": "Room B, the robot moved here, the gain control still off",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-23-b-near-room-response-gain-off",
@@ -768,7 +958,10 @@
     "rr"
    ],
    "every_s": 16,
-   "say": "The last file with the gain control off. After it, the agent turns Auto Gain Control back on over SSH and reads it back before the next file."
+   "say": "The last file with the gain control off. record.py turns Auto Gain Control back on before the next file and reads it back.",
+   "capture": {
+    "Auto Gain Control": "off"
+   }
   },
   {
    "id": "v1s2-24-b-near-room-tone",

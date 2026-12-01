@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Emet events, major version 1",
-  "description": "One record of the file emet-listen and emet-talk write with --events: the header first, then one wake record for each line --stats prints under a wake, one turn record for each per-turn line, and one footer record. Numbers and verdicts only, never a word anybody said (decision N138). Every key of version 1.0 is required. A minor version may add keys, kinds and values, and this file is updated with it; a reader ignores a key it does not know and skips a kind it does not know. Every *_ms is whole milliseconds except the four frame_*_ms; every *_s has at most three decimals; a missing value is null.",
+  "description": "One record of the file emet-listen and emet-talk write with --events: the header first, then one wake record for each line --stats prints under a wake, one turn record for each per-turn line, and one footer record. Numbers and verdicts only, never a word anybody said (decision N138). Every key of version 1.0 is required. A minor version may add keys, kinds and values, and this file is updated with it; a reader ignores a key it does not know and skips a kind it does not know. Version 1.1 adds the turn's not_stated and the footer's not_stated and capture, which a 1.0 file does not have, so they are described and not required. Every *_ms is whole milliseconds except the four frame_*_ms; every *_s has at most three decimals; a missing value is null.",
   "oneOf": [
     {"$ref": "#/$defs/header"},
     {"$ref": "#/$defs/wake"},
@@ -14,6 +14,36 @@
     "ms": {"type": ["integer", "null"]},
     "seconds": {"type": "number", "minimum": 0},
     "host": {"type": ["string", "null"], "minLength": 1},
+    "stage": {"enum": ["stt", "llm", "voice"]},
+    "controls": {"type": ["string", "null"], "minLength": 1},
+
+    "handed": {
+      "description": "Since 1.1: what one stage whose plugin names no address was handed, summed over the turns: seconds of audio for the transcriber, characters for the language model and the voice. Whether any of it left the body is not stated.",
+      "type": "object",
+      "required": ["stage"],
+      "properties": {
+        "stage": {"$ref": "#/$defs/stage"},
+        "audio_s": {"type": "number", "exclusiveMinimum": 0},
+        "chars": {"type": "integer", "exclusiveMinimum": 0}
+      },
+      "if": {"properties": {"stage": {"const": "stt"}}},
+      "then": {"required": ["audio_s"]},
+      "else": {"required": ["chars"]},
+      "additionalProperties": true
+    },
+
+    "card": {
+      "description": "Since 1.1: one sound card's capture controls at the start and the end of the run, in the voice bank manifest's capture_level form, each null when that reading did not find the card, amixer gave no reading, or amixer printed no level or switch value (a card whose only capture control is an enumeration).",
+      "type": "object",
+      "required": ["card", "id", "start", "end"],
+      "properties": {
+        "card": {"type": "integer", "minimum": 0},
+        "id": {"type": "string", "minLength": 1},
+        "start": {"$ref": "#/$defs/controls"},
+        "end": {"$ref": "#/$defs/controls"}
+      },
+      "additionalProperties": true
+    },
 
     "latency": {
       "description": "One footer latency: its mean, its largest and how many turns measured it, or null when none did.",
@@ -131,7 +161,13 @@
         "voice_chars": {"$ref": "#/$defs/count"},
         "voice_host": {"$ref": "#/$defs/host"},
         "sentences": {"$ref": "#/$defs/count"},
-        "cleaned": {"$ref": "#/$defs/count"}
+        "cleaned": {"$ref": "#/$defs/count"},
+        "not_stated": {
+          "description": "Since 1.1: the stages run by a plugin from another package that names no address, in the order stt, llm, voice.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/stage"},
+          "uniqueItems": true
+        }
       },
       "additionalProperties": true
     },
@@ -238,7 +274,17 @@
           },
           "additionalProperties": true
         },
-        "kept_up": {"type": "boolean"}
+        "kept_up": {"type": "boolean"},
+        "not_stated": {
+          "description": "Since 1.1: what the turns handed to each stage whose plugin names no address.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/handed"}
+        },
+        "capture": {
+          "description": "Since 1.1: each sound card with a capture control. Null where neither reading was taken (a replay, or a machine with no amixer or no card list), and an empty array where both were taken and no card has a capture control; the footer prints no capture line for either.",
+          "type": ["array", "null"],
+          "items": {"$ref": "#/$defs/card"}
+        }
       },
       "additionalProperties": true
     }

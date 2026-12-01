@@ -110,6 +110,7 @@ emet/                         one repository, Apache 2.0 throughout
     differential.py   two independently driven wheels  (§12.1)
     tracked.py        the same arithmetic, plus tread scrub
     pocketsphinx_wake.py   the shipped wake engine  (§12.2)
+    sherpa_onnx_wake.py    an opt-in wake engine, sherpa-onnx keyword spotting  (§12.2)
     audio.py          microphone and speaker through PortAudio; wav and null
     ...               pca9685, tb6612, gc9a01, ws2812: not yet written
 

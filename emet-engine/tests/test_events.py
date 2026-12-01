@@ -23,7 +23,7 @@ from jsonschema.exceptions import ValidationError as SchemaError
 from emet_sdk.discovery import PluginRegistry
 
 from emet_engine import cli, events
-from emet_engine.board import BoardReading
+from emet_engine.board import BoardReading, CaptureReading
 from emet_engine.events import FORMAT, PACKAGES, SCHEMA, VERSION, EventsFileError, EventWriter
 from emet_engine.metrics import OUTCOMES, Handover, SessionStats, TurnRecord
 from emet_engine.session import EngineError, ListenSession
@@ -32,18 +32,28 @@ PHRASE = "hey emet"
 FRAME = 1280
 
 WAKE_KEYS = ["kind", "wake", "at_s", "confidence", "lag_ms", "heard_ms", "name_ms", "level_ms", "cut_short"]
-TURN_KEYS = [
+#: Version 1.0's keys, which the schema requires, in their order.
+TURN_KEYS_1_0 = [
     "kind", "turn", "at_s", "outcome", "gap_ms",
     "tail_ms", "final_ms", "reply_first_ms", "voice_first_ms", "input_tokens", "output_tokens",
     "stt_audio_s", "stt_host", "llm_chars", "llm_host", "voice_chars", "voice_host", "sentences", "cleaned",
 ]
-FOOTER_KEYS = [
+FOOTER_KEYS_1_0 = [
     "kind", "at_s", "frames", "audio_s", "wakes", "turns", "extended",
     "frame_mean_ms", "frame_p50_ms", "frame_p95_ms", "frame_max_ms", "budget_ms", "over_budget",
     "realtime", "dropped", "dropped_busy", "overflows",
     "stt_final", "llm_first", "llm_done", "voice_first", "voice_done",
     "name_cut", "turn_gap", "tokens", "sent", "cleaned", "clock", "board", "kept_up",
 ]
+#: The keys 1.1 adds (0.5.8), after 1.0's, none removed or renamed.
+TURN_KEYS_1_1 = ["not_stated"]
+FOOTER_KEYS_1_1 = ["not_stated", "capture"]
+TURN_KEYS = TURN_KEYS_1_0 + TURN_KEYS_1_1
+FOOTER_KEYS = FOOTER_KEYS_1_0 + FOOTER_KEYS_1_1
+
+#: Card 3 of the reference body as `amixer -c 3 scontents` printed it on
+#: 2026-12-01, and its controls as the voice bank's manifests hold them.
+MIC = CaptureReading(3, "Device", "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]")
 
 
 @pytest.fixture(scope="module")
@@ -117,7 +127,7 @@ def test_the_file_starts_with_a_header_naming_what_wrote_it(tmp_path):
     EventWriter(path, "emet-listen").close()
     (head,) = lines(path)
     assert list(head) == ["format", "version", "program", "packages", "platform", "python"]
-    assert head["format"] == FORMAT == "emet-events" and head["version"] == VERSION == "1.0"
+    assert head["format"] == FORMAT == "emet-events" and head["version"] == VERSION == "1.1"
     assert head["program"] == "emet-listen"
     assert list(head["packages"]) == list(PACKAGES)
     assert head["packages"]["emet-engine"] == cli._version("emet-engine")
@@ -256,6 +266,62 @@ def test_a_file_has_no_card_so_no_overflows_and_no_clock(tmp_path):
     assert footer["overflows"] is None and footer["clock"] is None and footer["board"] is None
 
 
+def test_a_turn_names_the_stages_whose_plugin_names_no_address(tmp_path, schema):
+    """0.5.7's L78 (D27): `not_stated` beside the hosts, and the footer's sum
+    of what those stages were handed, which `sent` leaves out."""
+    s = SessionStats()
+    s.not_stated = ("llm",)
+    s.record_turn(a_turn(llm_host=None))
+    s.record_turn(a_turn(turn=2, llm_host=None, llm_chars=29))
+    path = tmp_path / "e.jsonl"
+    with EventWriter(path, "emet-talk") as writer:
+        for record in s.turn_records:
+            writer.turn(record)
+        writer.footer(s, live=False, board_start=None, board_end=None)
+    _, first, second, footer = lines(path)
+    for record in (first, second, footer):
+        schema.validate(record)
+    assert first["not_stated"] == ["llm"] and first["llm_host"] is None and first["llm_chars"] == 2071
+    assert footer["not_stated"] == [{"stage": "llm", "chars": 2100}]
+    assert footer["sent"] == [{"stage": "stt", "host": "api.deepgram.com", "audio_s": 6.625}]
+    console = [line for line in s.report(live=False).splitlines() if line.startswith("  sent")]
+    assert console[-1] == "  sent          2100 characters to the language model, where it sends is not stated"
+
+
+def test_a_turn_with_every_stage_named_has_an_empty_not_stated(tmp_path):
+    turn = write_a_full_run(tmp_path / "e.jsonl", live=True, board=True)[3]
+    footer = lines(tmp_path / "e.jsonl")[-1]
+    assert turn["not_stated"] == [] and footer["not_stated"] == []
+
+
+def test_the_capture_controls_are_written_as_the_footer_prints_them(tmp_path, schema):
+    """AF1 stage 1: each card's controls at the start and the end, in the
+    manifest's `capture_level` words."""
+    off = CaptureReading(3, "Device", MIC.controls.replace("Playback [on]", "Playback [off]"))
+    unknown = CaptureReading(4, "Other", None)
+    path = tmp_path / "e.jsonl"
+    with EventWriter(path, "emet-listen") as writer:
+        writer.footer(SessionStats(), live=True, board_start=None, board_end=None,
+                      capture_start=(MIC, unknown), capture_end=(off, unknown))
+    footer = lines(path)[-1]
+    schema.validate(footer)
+    assert footer["capture"] == [
+        {"card": 3, "id": "Device", "start": MIC.controls, "end": off.controls},
+        {"card": 4, "id": "Other", "start": None, "end": None},
+    ]
+
+
+def test_no_capture_reading_is_null_and_a_machine_with_no_capture_card_is_empty(tmp_path, schema):
+    path = tmp_path / "e.jsonl"
+    with EventWriter(path, "emet-listen") as writer:
+        writer.footer(SessionStats(), live=False, board_start=None, board_end=None)
+        writer.footer(SessionStats(), live=True, board_start=None, board_end=None, capture_start=(), capture_end=())
+    replay, cardless = lines(path)[1:]
+    schema.validate(replay)
+    schema.validate(cardless)
+    assert replay["capture"] is None and cardless["capture"] == []
+
+
 def test_a_board_with_nothing_to_read_is_null_as_the_footer_prints_no_line(tmp_path):
     path = tmp_path / "e.jsonl"
     nothing = BoardReading(vcgencmd=False)
@@ -323,13 +389,27 @@ def test_the_schema_is_shipped_beside_the_module():
     assert SCHEMA.name == "events-1.schema.json" and VERSION.split(".")[0] == "1"
 
 
-def test_the_schema_requires_every_key_the_writer_writes(schema):
+def test_the_schema_requires_every_key_of_1_0_and_describes_every_key_of_1_1(schema):
+    """A 1.0 file is still of this major, so the keys 1.1 adds are
+    described, typed, and not required."""
     defs = schema.schema["$defs"]
     assert defs["wake"]["required"] == WAKE_KEYS
-    assert defs["turn"]["required"] == TURN_KEYS
-    assert defs["footer"]["required"] == FOOTER_KEYS
+    assert defs["turn"]["required"] == TURN_KEYS_1_0
+    assert defs["footer"]["required"] == FOOTER_KEYS_1_0
+    assert list(defs["turn"]["properties"]) == TURN_KEYS
+    assert list(defs["footer"]["properties"]) == FOOTER_KEYS
     assert defs["header"]["required"] == ["format", "version", "program", "packages", "platform", "python"]
     assert defs["header"]["properties"]["packages"]["required"] == list(PACKAGES)
+
+
+def test_a_file_written_by_1_0_still_holds_to_the_schema(tmp_path, schema):
+    """Readers of 0.5.7's files, the body runner's among them, check them
+    against this schema too."""
+    _, _, _, turn, *_, footer = write_a_full_run(tmp_path / "e.jsonl", live=True, board=True)
+    assert turn["kind"] == "turn" and footer["kind"] == "footer"
+    schema.validate({**events.header("emet-talk"), "version": "1.0"})
+    schema.validate({k: v for k, v in turn.items() if k in TURN_KEYS_1_0})
+    schema.validate({k: v for k, v in footer.items() if k in FOOTER_KEYS_1_0})
 
 
 def test_the_schemas_outcomes_are_the_records(schema):
@@ -349,6 +429,11 @@ def test_the_schema_refuses_what_the_contract_rules_out(tmp_path, schema):
         {**wake, "kind": "heard"},
         {**footer, "sent": [{"stage": "stt", "host": "api.deepgram.com", "chars": 3}]},
         {**footer, "kept_up": "kept up"},
+        {**turn, "not_stated": ["tts"]},
+        {**turn, "not_stated": ["llm", "llm"]},
+        {**footer, "not_stated": [{"stage": "llm", "audio_s": 1.0}]},
+        {**footer, "capture": [{"card": 3, "start": None, "end": None}]},
+        {**footer, "capture": {"card": 3}},
     ]
     for record in bad:
         with pytest.raises(SchemaError):

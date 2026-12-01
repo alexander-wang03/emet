@@ -1,0 +1,97 @@
+{
+  "format": "emet-golden/1",
+  "recording": "stop-3m-0.5.4",
+  "sha256": "97cd91139ee67c4a312d17d59bd01a3cf69fa7b200bb7b4a0d34c30a15308165",
+  "platform": "win32-amd64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3",
+    "model_sha256": "cd58fa4b34380b1593b50ab5f616822d690d2b664769ca06c4a6e1b11a8e737c"
+  },
+  "footer": {
+    "frames": 1250,
+    "wakes": 5,
+    "turns": 5,
+    "name_cut": "1 of 5"
+  },
+  "wakes": [
+    {
+      "n": 1,
+      "take": "stop-3m-0.5.4/02",
+      "wake_end_sample": 202240,
+      "lag_ms": 280.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 280.0,
+      "cut_short": false,
+      "handover_sha256": "d0a8c04b7469d1e507f553db5b6c8acda7914f23d80714409d0abbd4353386c7",
+      "fed_sha256": "389a693427b9ed6f1ad89c4fd4a80d5f1bba17a164e507ae80af15636d38189a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 2,
+      "take": "stop-3m-0.5.4/04",
+      "wake_end_sample": 394240,
+      "lag_ms": 280.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 280.0,
+      "cut_short": false,
+      "handover_sha256": "2f3b8975da5c67239e0c3f1f68642943f566c9acee84580b845e60ef3c69525e",
+      "fed_sha256": "e12632c5e78035f82185681da9bd858ebb417a47bc2c4197f499a6120ae3d493",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 3,
+      "take": "stop-3m-0.5.4/13",
+      "wake_end_sample": 1250560,
+      "lag_ms": 320.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 320.0,
+      "cut_short": false,
+      "handover_sha256": "38a53afb4d9b69e9f39b4da8a9c1972a53fe43ccd3c1b16d3130968a715b4eff",
+      "fed_sha256": "fd0857e006e9ab9f551af42ef211ab940dd52e0dc2a6af6696ba4841adbc8c1a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 4,
+      "take": "stop-3m-0.5.4/14",
+      "wake_end_sample": 1350400,
+      "lag_ms": 400.0,
+      "name_ms": 130.0,
+      "level_ms": 130.0,
+      "heard_ms": 400.0,
+      "cut_short": false,
+      "handover_sha256": "1cd50c6844dfa33542f2bbe0bc1c47c1347da782aa7265acac7070d81b4b9685",
+      "fed_sha256": "683ef020b0ad14eb41f470b8234a793c92b9f5e3bbf2fece9f599600514418d0",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 5,
+      "take": "stop-3m-0.5.4/15",
+      "wake_end_sample": 1445120,
+      "lag_ms": 520.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 520.0,
+      "cut_short": false,
+      "handover_sha256": "e4c42262243420e581ade2a156e3288e2139c3c8ca77b27138e007b048d41193",
+      "fed_sha256": "9967b27dd246990999343b865c5dbc456df84c0a471788eaad91d99e1eb06749",
+      "final": "",
+      "cassette": null
+    }
+  ]
+}

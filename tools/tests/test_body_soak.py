@@ -316,7 +316,7 @@ def soak_shell(tmp_path: Path, *, token: str, lock: str | None, cards: dict[str,
     (folder / "soak.sh").write_text(params + script, encoding="utf-8", newline="\n")
     try:
         done = subprocess.run([base.posix_bash(), str(folder / "soak.sh")], env=dict(os.environ, HOME=str(home)),
-                              capture_output=True, timeout=90)
+                              capture_output=True, timeout=180)
     finally:
         pids = " ".join((folder / name).read_text().strip() for name in ("pid", "listen.pid", "dev.pid")
                         if (folder / name).exists())
@@ -354,7 +354,9 @@ def test_the_soaks_script_stops_a_listener_that_outlives_its_length(tmp_path):
     start = time.monotonic()
     done, folder, path = soak_shell(tmp_path, token="f" * 32, lock="token " + "f" * 32 + "\n")
     assert done.returncode == 0, done.stderr.decode()
-    assert time.monotonic() - start < 60, "the script ended by itself"
+    # A hung script runs into soak_shell's limit; this bound only says it
+    # ended well before that, with room for Git Bash under load (A8 F10).
+    assert time.monotonic() - start < 150, "the script ended by itself"
     status = run.key_values((folder / "status").read_text())
     assert status["listen_stopped"] == "it was still running 2 s after it started", status
     assert "listen_killed" in status and status["listen_exit"] != "0" and status["lock"] == "released"
@@ -1340,6 +1342,7 @@ def test_the_nightly_installs_with_the_runners_line():
     text = NIGHTLY_SH.read_text(encoding="utf-8")
     assert f'EXTRAS="{" ".join(run.INSTALL)}"' in text, "the same line gives the same install key"
     assert f'RUNNER_PIP="{run.RUNNER_PIP}"' in text, "and the same pin"
+    assert f'RUNNER_PIP_HASHES="{" ".join("--hash=" + h for h in run.RUNNER_PIP_HASHES)}"' in text
     assert f'PACKAGES="{" ".join(run.PACKAGES)}"' in text
     assert f'UPSTREAM="{run.UPSTREAM}"' in text
 
@@ -1401,7 +1404,8 @@ def test_a_nightly_that_installs_upgrades_pip_first_and_the_runner_keeps_it(tmp_
     home, log = install_home(tmp_path)
     assert nightly_install(home) == "installed=yes"
     installs = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("-m pip install")]
-    assert installs[0] == f"-m pip install --disable-pip-version-check -q --upgrade {run.RUNNER_PIP}", installs
+    assert "--require-hashes --upgrade -r" in installs[0], installs
+    assert (home / "nightly-run" / "pip-pin.txt").read_text(encoding="utf-8") == run.pip_pin() + "\n"
     assert installs[1].startswith("-m pip install --disable-pip-version-check -q -e emet-sdk[dev]"), installs
     runner = make(tmp_path, laptop, base.BashBody(home))
     runner.home = base.shell_home(home)

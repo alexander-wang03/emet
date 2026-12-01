@@ -78,7 +78,8 @@ so a reader refuses a file it was not written for.
 - `slot` is in samples from the recording's first sample: where the prompt
   for the take began and where the next one began. The words lie inside it.
 - `distance` is the words the record gives ("near", "about 3 m");
-  `distance_m` is a number only when one was measured.
+  `distance_m` is a number only when one was measured; `record.py` asks
+  for it at each new place.
 - `exclude` is null, or `{"reason": "...", "date": "..."}`.
 - `made_with` says what prompted the recording. `record.py` writes
   `tools/bank/record.py, plan ID`, then `; says again ...` and
@@ -170,12 +171,19 @@ inputs:
 | `rooms.json` | `emet-generated-rooms/1` | The rooms (size, absorption, response length), the conditions (room, microphone and talker positions, distance in words, noise), the speed of sound and the gain at 1 m |
 | `phrases.json` | `emet-generated-phrases/1` | The phrases in groups, each group with its take kind, its slot length, and where in this repository its texts already are |
 | `sets.json` | `emet-generated-sets/1` | The bank's version and seed, the parts, the lead, the speaking rates, and each set's rule |
+| `nearmiss.json` | `emet-generated-phrases/1` | The near-miss set's phrases, written by `nearmiss.py --write`: each decoy's word, the word it replaces, its sound, the spelling it is one edit from, the edit, its place in the phrase and the other words said the same way |
 
 **Two sets from one rule.** `full` (`every-cell`) is every voice in every
 condition saying every part. `small` (`one-a-condition`) is one recording a
 condition, its part and its voice stepping with the condition, so it says
 every phrase once and each of its recordings is one of `full`'s, byte for
 byte.
+
+**A set with its own phrases.** A set may name a phrase list beside the
+others (`phrases`), and then may give its own `parts` and `version`. It
+says that list in place of `phrases.json`, its recordings are
+`gen-<set>-...`, its manifests give the list's sha256 under the list's
+name, and its goldens are in `golden/generated/<set>/<platform>/`.
 
 **The store's files**, beside `bank.json`: `audio/`, `manifests/`,
 `voices/`, `DATASHEET.md` (what the bank is, is for and is not for, how it
@@ -194,8 +202,8 @@ built as `genbank/<set>/`, which is the name CI's store takes. `--fetch URL
 matches and the bank passes `check.py`.
 
 CI takes each set back from the `url` and `sha256` in
-`tools/bank/generated/store.json` (`emet-genbank-store/1`), empty until
-the store is published. When a set's bank carries a `cassettes/` folder,
+`tools/bank/generated/store.json` (`emet-genbank-store/1`), each set's two
+fields empty until a release holds its asset. When a set's bank carries a `cassettes/` folder,
 listed in `SHA256SUMS` like every file, the bank jobs replay with it.
 
 **The clip** under `emet-hal/tests/clips/` is one take made the same way,
@@ -304,6 +312,20 @@ platform (`win32-amd64`, `linux-x86_64`, `linux-aarch64`):
   `cmninit` gives the first two in full. Each wake also records `wake_end_sample`, `final` and
   `cassette`; a wake that handed nothing over has null figures, and a file
   with no handover has a null `footer.name_cut`.
+- `conditions` also holds `engine`, `engine_version`, `model_sha256`,
+  `engine_params` and `phase_ms`, each only when its run differed from the
+  default: pocketsphinx 5.1.1, no model, no other param, phase 0. A golden
+  made before 0.5.8 holds none, and a run under another pocketsphinx is
+  refused against it. `engine_version` is the installed version of the
+  library the plugin requires under the engine's name, or else the
+  plugin's own distribution and version. `model_sha256` is a file's sha256,
+  or for a folder the sha256 of the `sha256sum` listing of every file in
+  it, paths from the folder in forward slashes, sorted. `engine_params`
+  holds the other params as given, as text. `threshold` is null for
+  another engine given none. `phase_ms` is the milliseconds dropped from
+  the front; `wake_end_sample` still counts from the recording's first
+  sample. Another engine's goldens are in `golden/<engine>/<platform>/`,
+  a phase's in `phase-Nms/` under the engine's folder or `golden/`.
 - `handover_sha256` hashes the frames handed over with the wake, the
   silence written at their front included: the bytes the transcriber was
   given first.
@@ -318,11 +340,19 @@ platform (`win32-amd64`, `linux-x86_64`, `linux-aarch64`):
   golden written for any recording of the plan, on any platform, holds
   every recording of the plan from then on.
 - `--report FILE` lists `held`, the ids compared with their golden, and
-  `unreleased`, the ids named and held to nothing. A compare that held no
-  recording to a golden exits 1.
+  `unreleased`, the ids named and held to nothing. It also names the
+  `engine` and the `phase_ms`, and gives each recording's `capture_level`
+  and its `turns`, `{"n": 1, "end_sample": 640000, "reason": "silence"}` a
+  wake: the sample after the last frame the turn read, and the `EndReason`
+  the console printed (`no_speech` for a wake followed by nothing). The
+  goldens never hold `turns`. A compare that held no recording to a golden
+  exits 1.
 
 A change to a golden is made with `replay.py --update` and carried in the
-pull request, one line per changed wake with its reason.
+pull request, one line per changed wake with its reason. A change of its
+conditions, such as a new pocketsphinx, also needs `--replace-conditions`:
+without it `--update` refuses a folder holding goldens made under other
+conditions and writes nothing.
 
 The generated bank's goldens are the same format in a folder of their own,
 `tools/bank/golden/generated/<platform>/`, named `gen-...` so no name meets

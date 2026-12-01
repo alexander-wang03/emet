@@ -2,8 +2,9 @@
 """Replay the voice bank through emet-listen and compare with the goldens.
 
     python tools/bank/replay.py BANK [--search DIR ...] [--by-hash] [--only ID ...]
-                                [--update] [--golden DIR] [--platform NAME]
+                                [--update [--replace-conditions]] [--golden DIR] [--platform NAME]
                                 [--start-mean carried|pi-manifest|default]
+                                [--engine NAME] [--engine-param KEY=VALUE ...] [--phase-ms N]
                                 [--cassette PATH [--cassette-request JSON]]
                                 [--misses FILE] [--report FILE] [--work DIR --keep]
 
@@ -25,20 +26,49 @@ padding included; the sha256 of every byte fed in the turn; and the final
 with its cassette hit or miss. Per file, the footer's frames, wakes, turns
 and `name cut N of M`. Each handover is rebuilt from the recording and the
 printed figures and must equal what was fed, so a figure misread here, or
-a cut that no longer matches its line, stops the run.
+a cut that no longer matches its line, stops the run. Each recording's
+line ends with the capture state its manifest records (`capture_level`),
+or `capture not recorded`; no golden holds it. Nor does any golden hold
+the report's `turns`: per wake, the sample after the last frame its turn
+read, counted from the recording's first sample, and the `EndReason` the
+console printed for it (`explain.py` reads both, stream A3, 0.5.8).
 
 **Golden files.** With `--update` the records are written to
 `tools/bank/golden/<platform>/<id>.json` (`win32-amd64`, `linux-aarch64`,
 `linux-x86_64`); without it they are compared with those files exactly,
 one line printed for each wake that changed, and the exit code is 1 on any
 difference or problem. A golden is compared only under the conditions it
-was made under (threshold, start mean, cassette); other conditions are
-refused, never compared. Timings are never golden: they depend on the
-machine and its load. A generated bank's goldens are in
+was made under (threshold, start mean, cassette, and those below); other
+conditions are refused, never compared. `--update` writes nothing into a
+platform folder holding a golden made under other conditions, such as an
+`--engine-param threshold` or a `--start-mean` off the folder's: it names
+each such golden with the keys that differ, and `--replace-conditions`
+writes over them. Timings are never golden: they
+depend on the machine and its load. A generated bank's goldens are in
 `tools/bank/golden/generated/<platform>/`, named by `--golden
 tools/bank/golden/generated`; a generated bank given bank v0's folder, or a
 recorded bank given the generated one, is refused before anything is
 replayed.
+
+**Engines and phases.** `--engine NAME` replays through the `emet.wake`
+plugin of that name and `--engine-param KEY=VALUE`, repeatable, hands it a
+param. `--phase-ms N` drops each recording's first N ms, so the 80 ms
+frames fall elsewhere against the speech, as 0.5.4's review replayed 18 to
+24 phases a recording (releases/v0.5.4/recordings-2026-10-06/hf-method/
+method.md). A wake's frame end is still counted from the recording's first
+sample, as the slots are. Off its default, each is a condition of the
+golden (contract 0.5.8 §2): `engine`; `engine_version`, the version of the
+library the plugin requires under the engine's name, or else the plugin's
+own distribution and version; `model_sha256`, for a `model` param, which
+names a file or a folder and is kept by its hash, never its path;
+`engine_params`, the other params as given; and `phase_ms`. At the
+defaults (pocketsphinx 5.1.1, no model, phase 0) none is written, so every
+golden made before 0.5.8 stands as it was, and a new pocketsphinx is
+refused as another condition. Another engine's goldens are in a folder of
+its name under `--golden`, a phase's in `phase-Nms` under that, so neither
+writes over bank v0's. The start means are pocketsphinx's `cmninit`:
+another engine starts from its own, at its `threshold` param or its own
+default.
 
 **A sitting still being recorded.** A recording with no golden for the
 platform fails the compare, as `NO GOLDEN`. One case is named and held to
@@ -56,12 +86,13 @@ cannot be imported in the replay's process, so no microphone or speaker
 can open; every socket connection or name lookup that is not loopback is
 refused and counted, and a run with one is a failed run; before the run,
 the manifest and soul it was given must select the null sink (and that
-name must load `emet_hal.audio.NullSink`) and the mock transcriber, through
-the same `emet_sdk.models` function the engine uses; after it, the header
-must say `source wav` and `stt mock`. No engine function is patched: a
-patched function the session stopped calling once made every 0.5.3 knob
-run read as hidden while it exited 0 (`RELEASE_PROCESS.md` §10). The
-figures come from the console, and the bytes from the mock's own record.
+name must load `emet_hal.audio.NullSink`), the mock transcriber and the
+wake engine named, through the same `emet_sdk.models` function the engine
+uses; after it, the header must say `source wav`, `stt mock` and the
+engine's name. No engine function is patched: a patched function the
+session stopped calling once made every 0.5.3 knob run read as hidden
+while it exited 0 (`RELEASE_PROCESS.md` §10). The figures come from the
+console, and the bytes from the mock's own record.
 
 **Start means.** A replay starts from the manifest's mean by design
 (ROADMAP, decided 2026-09-28). `carried` (the default) is the mean the
@@ -86,8 +117,9 @@ records them again. The bytes are the speaker's voice, so the file belongs
 in the bank, never in the repository.
 
 The standard library and the four packages only. Nothing is written into
-the bank. The work directory holds the turns' bytes and is deleted at the
-end unless `--keep`.
+the bank. The work directory holds the turns' bytes, and a phase's
+shortened copy of each recording, and is deleted at the end unless
+`--keep`.
 """
 
 from __future__ import annotations
@@ -128,6 +160,9 @@ MEANS: dict[str, str | None] = {
 
 #: pocketsphinx_wake.DEFAULT_THRESHOLD, written out as the harness's means did.
 THRESHOLD = "1e-15"
+
+#: The wake engine a replay runs unless `--engine` names another.
+DEFAULT_ENGINE: str = bank_files.GOLDEN_DEFAULTS["engine"]
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
@@ -206,10 +241,11 @@ def install_guards(refused: list[str]) -> None:
     sys.addaudithook(audit)
 
 
-def preflight(manifest_path: Path, soul_path: Path) -> list[str]:
-    """The sink and the transcriber the run will use, judged before it
-    starts by the functions the engine itself calls. Empty when both are
-    the harmless ones."""
+def preflight(manifest_path: Path, soul_path: Path, engine: str = DEFAULT_ENGINE) -> list[str]:
+    """The sink, the transcriber and the wake engine the run will use,
+    judged before it starts by the functions the engine itself calls.
+    Empty when the first two are the harmless ones and the third is the
+    engine the run's conditions name."""
     from emet_sdk.discovery import PluginRegistry
     from emet_sdk.models import stt_selection
     from emet_sdk.validate import load_yaml
@@ -228,6 +264,9 @@ def preflight(manifest_path: Path, soul_path: Path) -> list[str]:
         found.append(f"the transcriber is {stt.get('provider')!r}, not mock")
     if not (stt.get("params") or {}).get("record_turns"):
         found.append("the mock transcriber records no turns")
+    named = str(((body.get("audio") or {}).get("wake") or {}).get("engine") or DEFAULT_ENGINE)
+    if named != engine:
+        found.append(f"the wake engine is {named!r}, not {engine}")
     return found
 
 
@@ -237,7 +276,7 @@ def run_child(config_path: Path) -> int:
     install_guards(refused)
     cfg = json.loads(config_path.read_text(encoding="utf-8"))
     out: dict[str, Any] = {"exit": None, "refused": refused, "preflight": []}
-    found = preflight(Path(cfg["manifest"]), Path(cfg["soul"]))
+    found = preflight(Path(cfg["manifest"]), Path(cfg["soul"]), cfg.get("engine", DEFAULT_ENGINE))
     out["preflight"] = found
     if not found:
         import emet_engine.cli as cli
@@ -253,15 +292,40 @@ def run_child(config_path: Path) -> int:
 # ========================================================= files for the run
 
 
-def body_yaml(mean: str | None, threshold: str, turns_dir: Path, cassette: str | None,
-              request: dict | None) -> str:
+def yaml_value(text: str) -> str:
+    """An engine param as the body's YAML hands it to the plugin.
+
+    A JSON number, true, false, null, list or object is given as that
+    value, and anything else as text. A float is written with a point and
+    a signed exponent, the form YAML 1.1 reads as a float; it reads `1e-15`
+    as text. A number that is not finite stays text."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return json.dumps(text)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return json.dumps(text)
+        shown = repr(value)
+        mantissa, e, exponent = shown.partition("e")
+        return f"{mantissa}.0e{exponent}" if e and "." not in mantissa else shown
+    return json.dumps(value)
+
+
+def body_yaml(mean: str | None, threshold: str | None, turns_dir: Path, cassette: str | None,
+              request: dict | None, *, engine: str = DEFAULT_ENGINE, params: dict[str, str] | None = None) -> str:
     """The reference body as the harness replayed it (means/carried.yaml),
-    with the mock transcriber taking the stage over. JSON strings are YAML
-    double-quoted strings, so paths with backslashes survive."""
+    with the mock transcriber taking the stage over and the wake engine
+    named. JSON strings are YAML double-quoted strings, so paths with
+    backslashes survive."""
     q = json.dumps
-    wake = [f"      threshold: {float(threshold):.1e}"]
+    wake = []
+    if threshold is not None:
+        wake.append(f"      threshold: {yaml_value(threshold)}")
     if mean is not None:
         wake.append(f"      cmninit: {q(mean)}")
+    # Quoted, so a param called on or no stays a name and never becomes true or false.
+    wake += [f"      {q(key)}: {yaml_value(value)}" for key, value in (params or {}).items()]
     stt = [f"      record_turns: {q(str(turns_dir))}"]
     if cassette is not None:
         stt.append(f"      cassette: {q(cassette)}")
@@ -282,9 +346,8 @@ def body_yaml(mean: str | None, threshold: str, turns_dir: Path, cassette: str |
         '  input: {device: "USB", sample_rate: 16000, channels: 1, aec: none, doa: false}',
         '  output: {sink: "null", device: "USB", gain_db: -6.0, sample_rate: 48000}',
         "  wake:",
-        "    engine: pocketsphinx",
-        "    params:",
-        *wake,
+        f"    engine: {engine}",
+        *(["    params:", *wake] if wake else ["    params: {}"]),
         "capabilities: []",
         "safety: {estop_gpio: null, max_continuous_motion_s: 30, thermal_throttle_c: 75}",
         "models:",
@@ -324,6 +387,158 @@ models:
 """
 
 
+# ============================================== engines, params and phases
+
+
+def _normal(name: str) -> str:
+    """A distribution's name as PEP 503 compares names."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+#: A requirement's distribution name, at the front of `Requires-Dist`.
+_REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def installed_engines() -> list[str]:
+    """The names every installed `emet.wake` plugin answers to."""
+    from emet_sdk.discovery import PluginRegistry
+
+    return list(PluginRegistry.discover().wake_names)
+
+
+def engine_version(name: str) -> str | None:
+    """The wake engine's version as a golden records it.
+
+    The installed version of the library the plugin's distribution requires
+    under the engine's own name, which is how pocketsphinx (5.1.1, through
+    emet-hal's `wake` extra) and sherpa-onnx are known. Otherwise the
+    plugin's own distribution and version, such as a scratch composite's
+    `emet-composite 0.1`. None for a name no plugin answers to."""
+    from importlib import metadata
+
+    from emet_sdk.discovery import GROUP_WAKE, PluginRegistry
+
+    origin = PluginRegistry.discover().origin(GROUP_WAKE, name)
+    if origin is None:
+        return None
+    if origin.distribution:
+        try:
+            requires = metadata.requires(origin.distribution) or []
+        except metadata.PackageNotFoundError:
+            requires = []
+        for requirement in requires:
+            found = _REQUIREMENT.match(requirement)
+            if found and _normal(found.group(1)) == _normal(name):
+                try:
+                    return metadata.version(found.group(1))
+                except metadata.PackageNotFoundError:
+                    break
+    return origin.label
+
+
+def model_sha256(path: Path) -> str:
+    """A wake model's identity in a golden, which its path cannot be.
+
+    A file is known by its sha256. A folder is known by the sha256 of the
+    listing `sha256sum` prints for every file under it: the hash, two
+    spaces and the path from the folder in forward slashes, one line each,
+    sorted by path, in UTF-8."""
+    path = Path(path)
+    if path.is_file():
+        return bank_files.sha256_file(path)
+    files = sorted((p for p in path.rglob("*") if p.is_file()), key=lambda p: p.relative_to(path).as_posix())
+    if not files:
+        raise ValueError(f"the model folder {str(path)!r} holds no file")
+    listing = "".join(f"{bank_files.sha256_file(p)}  {p.relative_to(path).as_posix()}\n" for p in files)
+    return hashlib.sha256(listing.encode("utf-8")).hexdigest()
+
+
+_PARAM = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+
+
+def parse_engine_params(items: list[str], engine: str) -> dict[str, str]:
+    """Each `--engine-param KEY=VALUE`, as given; ValueError names one that cannot be kept."""
+    params: dict[str, str] = {}
+    for item in items:
+        found = _PARAM.match(item)
+        if not found:
+            raise ValueError(f"--engine-param {item!r} is not KEY=VALUE, KEY a name of letters, digits and '_'")
+        key, value = found.groups()
+        if key in params:
+            raise ValueError(f"--engine-param {key} is given twice")
+        if engine == DEFAULT_ENGINE and key == "cmninit":
+            raise ValueError("pocketsphinx's cmninit is the start mean: give --start-mean")
+        params[key] = value
+    return params
+
+
+def _ms(value: float) -> str:
+    """Milliseconds as a folder, a line and a message write them, such as 40 or 3.3125."""
+    return str(int(value)) if float(value).is_integer() else repr(float(value))
+
+
+def phase_arg(text: str) -> int | float:
+    """The milliseconds `--phase-ms` names, 0 or more, kept whole when whole."""
+    try:
+        value = float(text)
+    except ValueError:
+        value = -1.0
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of milliseconds, 0 or more")
+    return int(value) if value.is_integer() else value
+
+
+def phase_samples(phase_ms: float, rate: int) -> int:
+    """The samples a phase drops at this rate; a phase that is no whole number of them is refused."""
+    samples = phase_ms * rate / 1000.0
+    if abs(samples - round(samples)) > 1e-6:
+        raise RunProblem(f"a phase of {_ms(phase_ms)} ms is not a whole number of samples at {rate} Hz")
+    return int(round(samples))
+
+
+def run_conditions(*, engine: str, version: str | None, start_mean: str, threshold: str | None,
+                   params: dict[str, str], model_hash: str | None, phase_ms: float) -> dict[str, Any]:
+    """The conditions a run's goldens are made and held under: bank v0's
+    four, then each key 0.5.8 added whose value is off its default, always
+    in this order, so one run writes one file."""
+    defaults = bank_files.GOLDEN_DEFAULTS
+    out: dict[str, Any] = {"threshold": threshold, "start_mean": start_mean, "cmninit": MEANS[start_mean],
+                           "flags": FLAGS}
+    if engine != defaults["engine"]:
+        out["engine"] = engine
+    if engine != defaults["engine"] or version != defaults["engine_version"]:
+        out["engine_version"] = version
+    if model_hash is not None:
+        out["model_sha256"] = model_hash
+    if params:
+        out["engine_params"] = dict(sorted(params.items()))
+    if phase_ms:
+        out["phase_ms"] = phase_ms
+    return out
+
+
+def golden_dir(base: Path, conditions: dict[str, Any]) -> Path:
+    """The folder under `base` that holds a run's platform folders.
+
+    `base` itself for pocketsphinx at phase 0; inside it, a folder named
+    for another engine, and inside that, or `base`, one for a phase
+    (`phase-40ms`). A run under either condition never writes over bank
+    v0's goldens. A new engine version is no folder: it is refused against
+    the golden it differs from."""
+    where = Path(base)
+    if "engine" in conditions:
+        where = where / conditions["engine"]
+    if conditions.get("phase_ms"):
+        where = where / f"phase-{_ms(conditions['phase_ms'])}ms"
+    return where
+
+
+def capture_note(doc: dict[str, Any]) -> str:
+    """The end of a recording's line, the capture state its manifest records, which no golden holds (AF1)."""
+    level = doc.get("capture_level")
+    return "; capture not recorded" if level is None else f"; capture {level}"
+
+
 # ============================================================ reading a run
 
 HEARD = re.compile(r"^  heard '.*'  \(confidence [0-9.]+\)$")
@@ -333,12 +548,19 @@ AUDIO = re.compile(r"^  audio    (\d+) Hz, (\d+) ms frames$")
 FRAMES = re.compile(r"^  frames +(\d+) ")
 WAKES = re.compile(r"^  wakes +(\d+) +turns (\d+)")
 NAME_CUT = re.compile(r"^  name cut +(\d+ of \d+) handover")
+#: How `cli._print_heard` says a turn ended, as the EndReason it printed. Its
+#: wording is emet-engine's (stream A9's in 0.5.8), matched as of 2026-12-01.
+THEN = re.compile(r"^    then [0-9.]+s of speech, ended on ([a-z_]+)$")
+ENDED = {"    then nothing. probably a false wake.": "no_speech",
+         "    the recording ended before anything followed.": "source_ended"}
 #: The provider a `source` or `stt` boot line names: its first word, up to a
 #: space, a comma or a bracket, as `body_log_check.py`'s TRANSCRIBER and
 #: `tools/body/run.py`'s PROVIDER read it. From 0.5.7 the `stt` line goes on
 #: after the mode (`  stt      mock (streaming), on this body, from
 #: emet-providers 0.5.7`), and a comma straight after the name, as in
-#: `deepgram, model nova-3`, would otherwise be read as part of it.
+#: `deepgram, model nova-3`, would otherwise be read as part of it. The
+#: `engine` line is read the same way: from 0.5.8 it prints the plugin's
+#: `describe().engine`, as in `sherpa-onnx 2.0.3`.
 PROVIDER = re.compile(r"\s*([^\s,(]+)")
 
 
@@ -353,26 +575,30 @@ class RunProblem(RuntimeError):
 
 
 def read_console(text: str) -> dict[str, Any]:
-    """The header's audio format, the figures under each wake, the footer.
+    """The header's engine and audio format, the figures under each wake, the footer.
 
     The line under a wake must be the line straight after it: a line found
     anywhere else is a problem, as `body_log_check.py` holds a body's log."""
     lines = text.splitlines()
     wakes: list[dict[str, Any]] = []
-    header: dict[str, Any] = {"source": None, "stt": None, "identity": lines[0] if lines else None}
+    header: dict[str, Any] = {"engine": None, "source": None, "stt": None, "identity": lines[0] if lines else None}
     footer: dict[str, Any] = {"frames": None, "wakes": None, "turns": None, "name_cut": None}
     after_heard = False
     for line in lines:
         if (m := AUDIO.match(line)):
             header["rate"], header["frame_ms"] = int(m.group(1)), int(m.group(2))
+        elif line.startswith("  engine   "):
+            header["engine"] = header["engine"] or provider_of(line)
         elif line.startswith("  source   "):
             header["source"] = provider_of(line)
         elif line.startswith("  stt      "):
             header["stt"] = provider_of(line)
         elif HEARD.match(line):
-            wakes.append({"line": None})
+            wakes.append({"line": None, "reason": None})
             after_heard = True
             continue
+        elif wakes and wakes[-1]["reason"] is None and ((m := THEN.match(line)) or line in ENDED):
+            wakes[-1]["reason"] = m.group(1) if m else ENDED[line]
         elif (m := LINE.match(line)):
             if not after_heard:
                 raise RunProblem(f"a line under no wake: {line.strip()!r}")
@@ -462,14 +688,21 @@ def expected_handover(pcm: bytes, wake_end: int, figures: dict, rate: int, frame
     return bytes((-len(tail)) % frame_bytes) + tail
 
 
-def read_run(doc: dict, pcm: bytes, console: str, turns: list[dict]) -> dict[str, Any]:
-    """One replay as the golden records it, every figure cross-checked."""
+def read_run(doc: dict, pcm: bytes, console: str, turns: list[dict], *, engine: str = DEFAULT_ENGINE,
+             offset: int = 0) -> dict[str, Any]:
+    """One replay as the golden records it, every figure cross-checked.
+
+    `pcm` is the audio the run was given, which a phase shortened by
+    `offset` samples; each wake's frame end, and so its take, is counted
+    from the recording's own first sample, as the manifest's slots are."""
     seen = read_console(console)
     header, footer = seen["header"], seen["footer"]
     if header["source"] != "wav":
         raise RunProblem(f"the header's source is {header['source']!r}, not wav")
     if header["stt"] != "mock":
         raise RunProblem(f"the header's transcriber is {header['stt']!r}, not mock")
+    if header["engine"] != engine:
+        raise RunProblem(f"the header's wake engine is {header['engine']!r}, not {engine}")
     rate = header.get("rate")
     if rate != doc["sample_rate"] or not header.get("frame_ms"):
         raise RunProblem(f"the header's audio is {rate} Hz; the recording is {doc['sample_rate']} Hz")
@@ -481,7 +714,7 @@ def read_run(doc: dict, pcm: bytes, console: str, turns: list[dict]) -> dict[str
         raise RunProblem(f"{len(seen['wakes'])} wakes printed, the footer says {footer['wakes']} wakes and "
                          f"{footer['turns']} turns, and the mock recorded {len(turns)} turns")
     index = frame_index(pcm, frame_bytes)
-    wakes, after = [], 0
+    wakes, after, ends = [], 0, []
     for n, (printed, turn) in enumerate(zip(seen["wakes"], turns), 1):
         fig = printed["line"]
         k = 0 if fig is None else math.ceil(int(round(fig["heard_ms"] * rate / 1000.0)) / frame_samples)
@@ -492,10 +725,12 @@ def read_run(doc: dict, pcm: bytes, console: str, turns: list[dict]) -> dict[str
         end = end_frame * frame_samples
         if fig is not None and handover != expected_handover(pcm, end, fig, rate, frame_bytes):
             raise RunProblem(f"wake {n}: the handover fed is not the recording's, cut as its line says")
-        take = bank_files.take_at(doc, end)
+        take = bank_files.take_at(doc, end + offset)
         turn["handover_feeds"] = k
+        # The turn ends after the last frame it read: the report's, never the golden's.
+        ends.append({"n": n, "end_sample": after * frame_samples + offset, "reason": printed["reason"]})
         wakes.append({
-            "n": n, "take": take["id"] if take else None, "wake_end_sample": end,
+            "n": n, "take": take["id"] if take else None, "wake_end_sample": end + offset,
             "lag_ms": None if fig is None else fig["lag_ms"],
             "name_ms": None if fig is None else fig["name_ms"],
             "level_ms": None if fig is None else fig["level_ms"],
@@ -511,6 +746,7 @@ def read_run(doc: dict, pcm: bytes, console: str, turns: list[dict]) -> dict[str
     return {
         "footer": {k: footer[k] for k in ("frames", "wakes", "turns", "name_cut")},
         "wakes": wakes,
+        "turns": ends,
         "identity": header["identity"],
         "all_fed_sha256": hashlib.sha256(all_fed).hexdigest(),
         "all_fed_bytes": len(all_fed),
@@ -560,6 +796,21 @@ def compare(old: dict, new: dict) -> list[str]:
     return lines
 
 
+def conditions_clash(plat_dir: Path, conditions: dict) -> list[str]:
+    """One line for each sound golden in `plat_dir` made under other conditions, naming the keys that differ."""
+    out = []
+    for path in sorted(plat_dir.glob("*.json")) if plat_dir.is_dir() else []:
+        try:
+            old = bank_files.read(path, "golden")["conditions"]
+        except bank_files.BankError:
+            continue  # the run names an unsound golden and leaves it as it is
+        if old != conditions:
+            out.append(f"{path.stem}: " + ", ".join(f"{k} {short(old.get(k))} -> {short(conditions.get(k))}"
+                                                    for k in dict.fromkeys([*old, *conditions])
+                                                    if old.get(k) != conditions.get(k)))
+    return out
+
+
 def platform_name() -> str:
     """The golden's folder for this machine, such as win32-amd64, linux-aarch64 or linux-x86_64."""
     return f"{sys.platform}-{_platform.machine().lower()}"
@@ -580,21 +831,41 @@ def released_plans(plans: dict[str, str | None], golden: Path) -> set[str]:
 
 
 def replay_one(doc: dict, wav: Path, work: Path, conditions: dict, cassette: str | None,
-               request: dict | None) -> dict[str, Any]:
-    """Replay one recording in a child process and read what it did."""
+               request: dict | None, *, model: str | None = None) -> dict[str, Any]:
+    """Replay one recording in a child process and read what it did.
+
+    The wake engine, its params and the phase come from `conditions`; the
+    model, which the conditions hold by its hash alone, from `model`, a
+    path. A phase replays a copy of the recording less its first samples,
+    written into `work`."""
+    engine = conditions.get("engine", DEFAULT_ENGINE)
+    phase = phase_samples(conditions.get("phase_ms", 0), doc["sample_rate"])
     if work.exists():
         shutil.rmtree(work)
     (work / "state").mkdir(parents=True)
+    source = wav
+    if phase:
+        source = work / f"phase-{_ms(conditions['phase_ms'])}ms.wav"
+        with wave.open(str(wav), "rb") as w, wave.open(str(source), "wb") as out:
+            out.setnchannels(w.getnchannels())
+            out.setsampwidth(w.getsampwidth())
+            out.setframerate(w.getframerate())
+            w.readframes(phase)
+            out.writeframes(w.readframes(w.getnframes()))
     turns_dir = work / "turns"
     keys = work / "empty-keys.env"
     keys.write_text("", encoding="utf-8")
+    engine_params = dict(conditions.get("engine_params") or {})
+    if model is not None:
+        engine_params["model"] = model
     (work / "body.yaml").write_text(body_yaml(conditions["cmninit"], conditions["threshold"], turns_dir,
-                                              cassette, request), encoding="utf-8")
+                                              cassette, request, engine=engine, params=engine_params),
+                                    encoding="utf-8")
     (work / "soul.yaml").write_text(SOUL_YAML, encoding="utf-8")
     cfg = {
-        "manifest": str(work / "body.yaml"), "soul": str(work / "soul.yaml"), "wav": str(wav),
+        "manifest": str(work / "body.yaml"), "soul": str(work / "soul.yaml"), "wav": str(source),
         "keys": str(keys), "state": str(work / "state"), "console": str(work / "console.txt"),
-        "result": str(work / "result.json"),
+        "result": str(work / "result.json"), "engine": engine,
     }
     (work / "config.json").write_text(json.dumps(cfg, indent=1), encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EMET_")}
@@ -611,9 +882,10 @@ def replay_one(doc: dict, wav: Path, work: Path, conditions: dict, cassette: str
         raise RunProblem(f"{len(result['refused'])} network attempt(s) refused: {result['refused'][:3]}")
     if result["exit"] != 0:
         raise RunProblem(f"emet-listen exited {result['exit']}: {(done.stderr or '').strip()[-400:]}")
-    with wave.open(str(wav), "rb") as w:
+    with wave.open(str(source), "rb") as w:
         pcm = w.readframes(w.getnframes())
-    record = read_run(doc, pcm, (work / "console.txt").read_text(encoding="utf-8"), read_turns(turns_dir))
+    record = read_run(doc, pcm, (work / "console.txt").read_text(encoding="utf-8"), read_turns(turns_dir),
+                      engine=engine, offset=phase)
     record["network_refused"] = 0
     return record
 
@@ -712,24 +984,68 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--by-hash", action="store_true", help="also take any .wav there whose sha256 matches")
     ap.add_argument("--only", action="append", default=[], metavar="ID", help="replay only this recording")
     ap.add_argument("--update", action="store_true", help="write the goldens instead of comparing")
-    ap.add_argument("--golden", type=Path, default=GOLDEN, help="the golden folder (default %(default)s)")
+    ap.add_argument("--replace-conditions", action="store_true",
+                    help="with --update, write over goldens made under other conditions, which it otherwise refuses")
+    ap.add_argument("--golden", type=Path, default=GOLDEN,
+                    help="the golden folder (default %(default)s); another engine's goldens are in a folder "
+                         "of its name inside it, and a phase's in phase-Nms")
     ap.add_argument("--platform", default=platform_name(), help="the golden's platform (default %(default)s)")
-    ap.add_argument("--start-mean", choices=sorted(MEANS), default="carried")
+    ap.add_argument("--start-mean", choices=sorted(MEANS), default=None,
+                    help="pocketsphinx's start mean (default carried); another engine starts from its own")
+    ap.add_argument("--engine", default=DEFAULT_ENGINE,
+                    help="the wake engine, by its emet.wake name (default %(default)s)")
+    ap.add_argument("--engine-param", action="append", default=[], metavar="KEY=VALUE",
+                    help="a param for the wake engine, repeatable. VALUE is read as JSON when it is a number, "
+                         "true, false, null, a list or an object, and as text otherwise. threshold is the "
+                         "threshold condition; model names a file or folder, kept in the golden by its sha256")
+    ap.add_argument("--phase-ms", type=phase_arg, default=0, metavar="N",
+                    help="drop the first N ms of each recording; wakes are still counted from its first sample")
     ap.add_argument("--cassette", help="a cassette file or a directory of them, for the mock transcriber")
     ap.add_argument("--cassette-request", metavar="JSON",
                     help="the request the run stands for (provider, model, sample_rate, query); with --cassette "
                          "and none given, the request the shipped Deepgram plugin makes, so a turn recorded "
                          "under another query never answers")
     ap.add_argument("--misses", type=Path, metavar="FILE", help="write the turns the cassette missed, with their bytes")
-    ap.add_argument("--report", type=Path, metavar="FILE", help="write every record, footers and streams, as JSON")
+    ap.add_argument("--report", type=Path, metavar="FILE",
+                    help="write every record, footers and streams, with the engine and the phase, as JSON")
     ap.add_argument("--work", type=Path, help="where the runs' files go (default: a new temporary folder)")
     ap.add_argument("--keep", action="store_true", help="keep the work folder")
     args = ap.parse_args(argv)
     if args.update and args.cassette:
         ap.error("goldens are written without a cassette, so a cassette run only compares or reports")
     request = json.loads(args.cassette_request) if args.cassette_request else None
-    conditions = {"threshold": THRESHOLD, "start_mean": args.start_mean, "cmninit": MEANS[args.start_mean],
-                  "flags": FLAGS}
+    engine = args.engine
+    try:
+        params = parse_engine_params(args.engine_param, engine)
+    except ValueError as exc:
+        ap.error(str(exc))
+    start_mean = args.start_mean or ("carried" if engine == DEFAULT_ENGINE else "default")
+    if engine != DEFAULT_ENGINE and start_mean != "default":
+        ap.error(f"a start mean is pocketsphinx's cmninit, and {engine} starts from its own: leave --start-mean out")
+    model = params.pop("model", None)
+    model_path = model_hash = None
+    if model is not None:
+        if not Path(model).exists():
+            ap.error(f"--engine-param model {model!r} names no file or folder here, so no golden could keep its sha256")
+        try:
+            model_hash = model_sha256(Path(model))
+        except (OSError, ValueError) as exc:
+            ap.error(f"--engine-param model: {exc}")
+        model_path = str(Path(model).resolve())
+    threshold = params.pop("threshold", THRESHOLD if engine == DEFAULT_ENGINE else None)
+    engines = installed_engines()
+    if engine not in engines:
+        print(f"replay: no wake plugin provides {engine!r}; installed: {', '.join(engines) or 'none'}",
+              file=sys.stderr)
+        return 2
+    if engine != DEFAULT_ENGINE and not bank_files.ENGINE_NAME.match(engine):
+        print(f"replay: the engine's name {engine!r} cannot name a folder of goldens: it is lowercase letters, "
+              "digits, '.', '_' and '-', and never generated, phase-..., or a platform's", file=sys.stderr)
+        return 2
+    version = engine_version(engine)
+    conditions = run_conditions(engine=engine, version=version, start_mean=start_mean, threshold=threshold,
+                                params=params, model_hash=model_hash, phase_ms=args.phase_ms)
+    extra = {"model": model_path} if model_path is not None else {}
 
     root = args.bank.resolve()
     try:
@@ -744,18 +1060,27 @@ def main(argv: list[str] | None = None) -> int:
     if mismatch:
         print(f"replay: {mismatch}", file=sys.stderr)
         return 1
+    run_golden = golden_dir(args.golden, conditions)
     # Read before anything is written, so --update sees the plans as they were.
-    released = released_plans(plans, args.golden)
+    released = released_plans(plans, run_golden)
     unknown = [i for i in args.only if i not in ids]
     if unknown:
         print(f"replay: no recording in the bank is called {', '.join(unknown)}; it holds {', '.join(ids)}",
               file=sys.stderr)
         return 2
+    plat_dir = run_golden / args.platform
+    clash = conditions_clash(plat_dir, conditions) if args.update and not args.replace_conditions else []
+    if clash:
+        print(f"replay: {plat_dir} holds {len(clash)} golden(s) made under other conditions, so --update writes "
+              "nothing; give --golden DIR to keep this run's apart, or --replace-conditions to write over them",
+              file=sys.stderr)
+        for line in clash:
+            print(f"  {line}", file=sys.stderr)
+        return 2
     work =(args.work.resolve() if args.work else Path(tempfile.mkdtemp(prefix="emet-replay-")))
-    plat_dir = args.golden / args.platform
     problems = changed = 0
-    report: dict[str, Any] = {"platform": args.platform, "conditions": conditions, "cassette": args.cassette,
-                              "recordings": {}}
+    report: dict[str, Any] = {"platform": args.platform, "engine": engine, "phase_ms": args.phase_ms,
+                              "conditions": conditions, "cassette": args.cassette, "recordings": {}}
     misses: list[dict] = []
     held: list[str] = []        # compared with their golden
     unreleased: list[str] = []  # named and held to nothing: their plan has no golden anywhere
@@ -766,9 +1091,10 @@ def main(argv: list[str] | None = None) -> int:
             doc = bank_files.read(root / rel, "manifest")
             if args.only and doc["id"] not in args.only:
                 continue
+            capture = capture_note(doc)
             wav = bank_files.find_audio(doc, root, args.search, by_hash=args.by_hash)
             if wav is None:
-                print(f"{doc['id']}: PROBLEM no audio with sha256 {doc['sha256'][:12]}...")
+                print(f"{doc['id']}: PROBLEM no audio with sha256 {doc['sha256'][:12]}...{capture}")
                 problems += 1
                 continue
             wanted = request
@@ -776,9 +1102,9 @@ def main(argv: list[str] | None = None) -> int:
                 wanted = shipped_request(doc["sample_rate"])
             report.setdefault("cassette_request", wanted)
             try:
-                record = replay_one(doc, wav, work / doc["id"], conditions, args.cassette, wanted)
+                record = replay_one(doc, wav, work / doc["id"], conditions, args.cassette, wanted, **extra)
             except RunProblem as exc:
-                print(f"{doc['id']}: PROBLEM {exc}")
+                print(f"{doc['id']}: PROBLEM {exc}{capture}")
                 problems += 1
                 continue
             missed = record.pop("misses")
@@ -788,7 +1114,7 @@ def main(argv: list[str] | None = None) -> int:
                                "take": wake["take"], "fed_sha256": m["fed_sha256"], "fed_bytes": m["bytes"],
                                "feed_sizes": m["feed_sizes"], "handover_feeds": m["handover_feeds"],
                                "raw": m["raw"]})
-            report["recordings"][doc["id"]] = record
+            report["recordings"][doc["id"]] = {**record, "capture_level": doc.get("capture_level")}
             new = golden_doc(doc, record, conditions, args.platform)
             path = plat_dir / f"{doc['id']}.json"
             f = record["footer"]
@@ -803,16 +1129,17 @@ def main(argv: list[str] | None = None) -> int:
                     if key not in stale_days:
                         stale_days[key] = predating(args.cassette, wanted)
                     summary += predating_note(missed, stale_days[key])
+            summary += capture
             old = None
             if path.is_file():
                 try:
                     old = bank_files.read(path, "golden")
                 except bank_files.BankError as exc:
-                    print(f"{doc['id']}: PROBLEM the golden is unsound: {exc}")
+                    print(f"{doc['id']}: PROBLEM the golden is unsound: {exc}{capture}")
                     problems += 1
                     continue
             if args.update:
-                diff = compare(old, new) if old is not None and old["conditions"] == conditions else []
+                diff = compare(old, new) if old is not None else []
                 bank_files.write(path, new, "golden")
                 print(f"{doc['id']}: wrote {path.name}, {summary}")
                 for line in diff:
@@ -834,7 +1161,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             want = {**old["conditions"]}
             if want != conditions:
-                print(f"{doc['id']}: PROBLEM the golden was made under {want}, this run is {conditions}")
+                print(f"{doc['id']}: PROBLEM the golden was made under {want}, this run is {conditions}{capture}")
                 problems += 1
                 continue
             if args.cassette:
@@ -867,7 +1194,10 @@ def main(argv: list[str] | None = None) -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     replayed = len(report["recordings"])
-    total = f"total: {replayed} replayed on {args.platform} from the {args.start_mean} mean, "
+    how = f"from the {start_mean} mean" if engine == DEFAULT_ENGINE else f"through the {engine} engine ({version})"
+    if args.phase_ms:
+        how += f" at a phase of {_ms(args.phase_ms)} ms"
+    total = f"total: {replayed} replayed on {args.platform} {how}, "
     if args.update:
         print(total + f"{problems} problem(s)")
         return 1 if problems else 0

@@ -241,7 +241,8 @@ def test_every_job_a_workflow_names_is_in_the_table():
 
 
 def test_the_script_starts_on_a_bare_python():
-    done = subprocess.run([sys.executable, "-S", "-I", str(CI_PY), "--list"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-S", "-I", str(CI_PY), "--list"], capture_output=True, text=True,
+                          timeout=60)
     assert done.returncode == 0, done.stderr
     assert "test (no extras)" in done.stdout
 
@@ -811,7 +812,7 @@ def test_the_numpy_pin_is_read_from_the_bank_tools_list_and_the_test_it_names_ex
 # --------------------------------------------------------- the no-extras job
 
 
-def test_the_laptop_shadows_the_five_optional_modules_outside_the_tree(tmp_path):
+def test_the_laptop_shadows_the_optional_modules_outside_the_tree(tmp_path):
     root, fake = make_tree(tmp_path), Fake()
     before = snapshot(root)
     ctx = context(root, fake, modules=("httpx", "websockets"))
@@ -821,7 +822,7 @@ def test_the_laptop_shadows_the_five_optional_modules_outside_the_tree(tmp_path)
     assert shadow.parent.parent == tmp_path / "temp"
     assert sorted(p.name for p in shadow.iterdir()) == sorted(f"{m}.py" for m in ci.OPTIONAL_MODULES)
     suites = [(cwd.name, env.get("PYTHONPATH")) for line, cwd, env in fake.calls if "pytest" in line]
-    # Stream B1's F4: the tools' tests follow the four, with the same five absent.
+    # Stream B1's F4: the tools' tests follow the four, with the same modules absent.
     assert suites == [*((package, str(shadow)) for package in ci.PACKAGES), ("emet", str(shadow))]
     assert fake.ran("pytest")[-1].endswith("-m pytest -q -p no:cacheprovider tools/tests")
     assert snapshot(root) == before
@@ -864,9 +865,18 @@ def test_the_shadow_makes_each_module_fail_to_import_in_a_real_process(tmp_path)
     for module in ci.OPTIONAL_MODULES:
         (tmp_path / f"{module}.py").write_text(ci.shadow_source(module), encoding="utf-8")
     done = subprocess.run([sys.executable, str(CI_PY), "--probe", "shadowed"], capture_output=True, text=True,
-                          env={**os.environ, "PYTHONPATH": str(tmp_path)})
+                          env={**os.environ, "PYTHONPATH": str(tmp_path)}, timeout=60)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.count("absent (shadowed for the no-extras run") == 5
+    assert done.stdout.count("absent (shadowed for the no-extras run") == len(ci.OPTIONAL_MODULES) == 6
+
+
+def test_sherpa_onnx_is_an_optional_module_the_no_extras_run_shadows():
+    """0.5.8's wake plugin is `emet-hal[sherpa]`, opt-in, so every test that
+    imports `sherpa_onnx` must skip where the extra is absent, and the
+    no-extras job holds that as it holds the other five."""
+    assert "sherpa_onnx" in ci.OPTIONAL_MODULES
+    assert ci.shadow_source("sherpa_onnx") == (
+        'raise ModuleNotFoundError("shadowed for the no-extras run: sherpa_onnx", name="sherpa_onnx")\n')
 
 
 # ---------------------------------------------------------------------- dco
@@ -1037,7 +1047,7 @@ def test_the_extras_go_in_a_venv_of_their_own_and_their_licences_are_held(tmp_pa
     (made,) = [line for line in fake.lines if "-m venv" in line and "extras-venv" in line]
     venv_python = os.path.join(made.split()[-1], "bin", "python")
     (install,) = [line for line in fake.lines if line.startswith(venv_python) and "pip install" in line]
-    assert install.endswith("pip install --disable-pip-version-check ./emet-sdk ./emet-hal[audio] "
+    assert install.endswith("pip install --disable-pip-version-check ./emet-sdk ./emet-hal[audio,sherpa] "
                             "./emet-providers[piper]")
     (gate,) = [line for line in fake.lines if line.startswith(venv_python) and "check_licences.py" in line]
     assert gate == f"{venv_python} {os.path.join(TREE, 'tools', 'check_licences.py')}"
@@ -1360,6 +1370,98 @@ def test_log_keeps_everything_printed_in_a_folder_it_makes(tmp_path, capsys):
     printed, logged = capsys.readouterr().out, log.read_text(encoding="utf-8")
     assert logged == printed and "layering: ok" in logged
     assert logged.rstrip().splitlines()[-1].startswith("ci: all green, 1 job, 1 not run here (layering/health)")
+
+
+#: A second process of this script: it loads `tools/ci.py`, puts a stand-in
+#: for `run_jobs` that says it ran, and calls `main` with the rest of its
+#: arguments. Its exit is `main`'s.
+SECOND_RUN = """\
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("emet_ci_second", sys.argv[1])
+ci = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = ci
+spec.loader.exec_module(ci)
+def ran(ctx, keys):
+    ctx.say("the second run ran " + " ".join(keys))
+    return 0
+ci.run_jobs = ran
+raise SystemExit(ci.main(sys.argv[2:]))
+"""
+
+#: A process that opens a log and ends without closing it, as a run killed
+#: mid-job does.
+KILLED_RUN = """\
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("emet_ci_killed", sys.argv[1])
+ci = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = ci
+spec.loader.exec_module(ci)
+ci.Output(sys.argv[2]).write("killed mid-run\\n")
+os._exit(0)
+"""
+
+
+def test_a_log_another_live_run_holds_is_refused_whole_in_another_process(tmp_path, capsys):
+    """L45 and L66: 0.5.7's `ci/ci.log` held two `--all` runs written at
+    once. A second run named the same log while the first still writes it
+    runs no job, writes nothing there and empties nothing, and exits 2."""
+    log = tmp_path / "releases" / "v9.9.9" / "ci" / "ci.log"
+    first = ci.Output(log)
+    try:
+        first.write("=== layering: layering (blocking)\n")
+        done = subprocess.run([sys.executable, "-c", SECOND_RUN, str(CI_PY), "layering", "--log", str(log)],
+                              capture_output=True, text=True, timeout=60)
+        assert done.returncode == 2, done.stdout + done.stderr
+        assert "the second run ran" not in done.stdout and done.stdout == ""
+        assert done.stderr.startswith(f"ci: refused: {log} is the log of another run of tools/ci.py that is "
+                                      "still going, and two runs in one log mix their lines. Wait for it to end, "
+                                      "or name another --log.")
+        first.write("layering: passed (1.0 s)\n")
+        assert log.read_text(encoding="utf-8") == "=== layering: layering (blocking)\nlayering: passed (1.0 s)\n"
+    finally:
+        first.close()
+    capsys.readouterr()
+
+    # Once the first run has ended, the same command runs and writes the log afresh.
+    done = subprocess.run([sys.executable, "-c", SECOND_RUN, str(CI_PY), "layering", "--log", str(log)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    logged = log.read_text(encoding="utf-8")
+    assert logged.startswith("ci: Python ") and logged.endswith("the second run ran layering\n")
+    assert "layering: passed" not in logged
+
+
+def test_a_second_log_in_this_process_is_refused_and_main_runs_nothing(tmp_path, monkeypatch, capsys):
+    """The lock is the open file's own, so a second opening refuses within
+    one process as well; `main` says so on stderr and exits 2."""
+    log = tmp_path / "ci.log"
+    ran: list[list[str]] = []
+    monkeypatch.setattr(ci, "run_jobs", lambda ctx, keys: ran.append(keys) or 0)
+    first = ci.Output(log)
+    try:
+        with pytest.raises(ci.LogHeld):
+            ci.Output(log)
+        assert ci.main(["layering", "--log", str(log)]) == 2
+        assert ran == []
+        assert capsys.readouterr().err.startswith(f"ci: refused: {log} is the log of another run")
+    finally:
+        first.close()
+    assert ci.main(["layering", "--log", str(log)]) == 0 and ran == [["layering"]]
+
+
+def test_a_log_whose_run_was_killed_is_written_over(tmp_path):
+    """The operating system frees the lock when the process that took it
+    ends, however it ends, so a run killed mid-job holds nothing."""
+    log = tmp_path / "ci.log"
+    done = subprocess.run([sys.executable, "-c", KILLED_RUN, str(CI_PY), str(log)], capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert log.read_text(encoding="utf-8") == "killed mid-run\n"
+    again = ci.Output(log)
+    try:
+        assert log.read_text(encoding="utf-8") == ""
+    finally:
+        again.close()
 
 
 def test_run_command_returns_the_exit_code_and_both_streams():

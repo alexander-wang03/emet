@@ -19,8 +19,8 @@
 #   tree the runner's venv is installed from; the record in
 #   ~/emet-ci/source.json then says "nightly", so a later run.py that does
 #   not sync names what it ran on. No GitHub credential is needed or read;
-# - installs as run.py does, pip upgraded to run.py's RUNNER_PIP first and
-#   then run.py's install line, when a pyproject.toml, the line or the pin
+# - installs as run.py does, pip upgraded to run.py's RUNNER_PIP by its
+#   hashes first and then run.py's install line, when a pyproject.toml, the line or the pin
 #   changed, and runs the four suites, the checks and tools/bank/replay.py
 #   over ~/voicebank with the runner's venv. None of them opens an audio device:
 #   the tests declare the null sink, the checks read files, and replay.py
@@ -50,8 +50,11 @@ ASOUND=/proc/asound
 # run.py's INSTALL, joined by spaces, and its RUNNER_PIP: the same line and
 # the same pin give the same install key, so a nightly and a run.py never
 # reinstall for each other, and a venv either one made has the pinned pip.
-EXTRAS="emet-sdk[dev] emet-hal[dev,audio,wake] emet-providers[dev,deepgram,anthropic,openai,piper] emet-engine[dev]"
+EXTRAS="emet-sdk[dev] emet-hal[dev,audio,wake,sherpa] emet-providers[dev,deepgram,anthropic,openai,piper] emet-engine[dev]"
 RUNNER_PIP="pip==26.2"
+# run.py's RUNNER_PIP_HASHES: pip upgrades itself from the pin and both its
+# files' sha256, as run.py does (ledger L34 F2).
+RUNNER_PIP_HASHES="--hash=sha256:931c303696af6fa3417112103b1cad26890e5a07eccb5b99783700e33f2b8aad --hash=sha256:2d8542afcc84cdd8e846c2b36b2861fad1da376dd98f8e7113e9108a3c331690"
 PACKAGES="emet-sdk emet-hal emet-providers emet-engine"
 
 # run.py's BUSY, as an extended regular expression: the programs that mean
@@ -156,7 +159,8 @@ install_tree() {
   if [ "$(cat "$CI/installed.key" 2>/dev/null)" != "$key" ]; then
     rm -f "$CI/installed.key"
     for extra in $EXTRAS; do args="$args -e $extra"; done
-    "$PY" -m pip install --disable-pip-version-check -q --upgrade "$RUNNER_PIP" > "$RUN/install.txt" 2>&1 || return 1
+    printf '%s %s\n' "$RUNNER_PIP" "$RUNNER_PIP_HASHES" > "$RUN/pip-pin.txt"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes --upgrade -r "$RUN/pip-pin.txt" > "$RUN/install.txt" 2>&1 || return 1
     # shellcheck disable=SC2086
     "$PY" -m pip install --disable-pip-version-check -q $args >> "$RUN/install.txt" 2>&1 || return 1
     echo "$key" > "$CI/installed.key"

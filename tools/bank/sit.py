@@ -40,6 +40,13 @@ A cue that reaches the laptop late is dropped, so a stall never plays 3, 2,
 once: `--test-tone` tries the tones, and record.py's `--dry-run` on the Pi
 the schedule.
 
+**The tree first.** Before anything else it prints the commit of the tree
+the prompter runs from, read from the `source.json` the body runner writes
+beside that tree (`--tree`, default `~/emet-ci/emet`). The nightly swaps
+master into the default tree at 03:17, so a sitting run after a swap says
+it ran master; a tree with no record says its commit is unknown, and the
+sitting goes on.
+
 Standard library only. Tests replace ssh and the player.
 
 Exit: the prompter's exit, or 2 when the cue file could not be made or a dry
@@ -51,6 +58,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import io
+import json
 import math
 import shlex
 import struct
@@ -251,6 +259,33 @@ def on_host(path: str) -> str:
     return shlex.quote(path)
 
 
+def source_of(tree: str) -> str:
+    """The body runner's record of a tree on the Pi, source.json beside it."""
+    bare = tree.rstrip("/") or "/"
+    parent = bare.rsplit("/", 1)[0] if "/" in bare else "."
+    return f"{parent}/source.json"
+
+
+def tree_line(tree: str, host: str, *, ssh: str, run) -> str:
+    """One line naming the commit of the tree on the Pi, or why it is unknown."""
+    where = source_of(tree)
+    try:
+        done = run([ssh, "-o", "BatchMode=yes", host, f"cat {on_host(where)}"], stdin=subprocess.DEVNULL,
+                   capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return f"sit: the tree on {host}, {tree}: its commit unknown, {where} not read within 30 s"
+    if done.returncode != 0:
+        return f"sit: the tree on {host}, {tree}: its commit unknown, {where} not read (ssh exit {done.returncode})"
+    try:
+        doc = json.loads(done.stdout or "")
+        head = doc["head"]
+    except (ValueError, KeyError, TypeError):
+        return f"sit: the tree on {host}, {tree}: its commit unknown, {where} names no head"
+    subject = f": {doc['subject']}" if doc.get("subject") else ""
+    return (f"sit: the tree on {host}, {tree}, is {head} ({doc.get('kind', 'kind unstated')}, "
+            f"{doc.get('ref', 'ref unstated')}){subject}")
+
+
 def prompter_command(plan: str, bank: str, cues: str, extra: list[str], tree: str) -> str:
     """The prompter's command line on the Pi. record.py expands `~` in
     --bank and --cues itself."""
@@ -269,13 +304,18 @@ def sit(plan: str, extra: list[str], *, host: str = HOST, tree: str = REMOTE_TRE
               "--test-tone, and the schedule with record.py --dry-run on the Pi", file=err)
         return 2
     play = play or winsound_player()
-    print(EARBUDS, file=out, flush=True)
-    cues = f"{bank.rstrip('/')}/logs/cues-{now():%Y%m%d-%H%M%S}.txt"
     # stdin from nowhere: an ssh that runs a command forwards its stdin, and
     # would take keys typed for the prompter.
-    made = run([ssh, "-o", "BatchMode=yes", host, f"mkdir -p {on_host(cues.rsplit('/', 1)[0])} && : >> {on_host(cues)}"],
-               stdin=subprocess.DEVNULL)
-    if made.returncode != 0:
+    print(tree_line(tree, host, ssh=ssh, run=run), file=out, flush=True)
+    print(EARBUDS, file=out, flush=True)
+    cues = f"{bank.rstrip('/')}/logs/cues-{now():%Y%m%d-%H%M%S}.txt"
+    try:
+        made = run([ssh, "-o", "BatchMode=yes", host,
+                    f"mkdir -p {on_host(cues.rsplit('/', 1)[0])} && : >> {on_host(cues)}"],
+                   stdin=subprocess.DEVNULL, timeout=60)
+    except subprocess.TimeoutExpired:
+        made = None
+    if made is None or made.returncode != 0:
         print(f"sit: could not make the cue file {cues} on {host}", file=err)
         return 2
 

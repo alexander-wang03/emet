@@ -40,8 +40,10 @@ def store(small: tuple[str, str] = ("", ""), full: tuple[str, str] = ("", "")) -
 
 def bank_tree(tmp_path: Path, doc: dict | None = None, goldens: tuple[str, ...] = IDS,
               platform: str = "linux-x86_64") -> Path:
-    """A tree with the bank's tools, the store file and some goldens."""
-    root = make_tree(tmp_path, "tools/bank/generate.py", "tools/bank/replay.py", ci.LIVE_CLIP)
+    """A tree with the bank's tools, their pinned list and the licence
+    gate, the store file and some goldens."""
+    root = make_tree(tmp_path, "tools/bank/generate.py", "tools/bank/replay.py", ci.LIVE_CLIP,
+                     ci.BANK_REQUIREMENTS, "tools/check_licences.py")
     (root / ci.BANK_STORE).parent.mkdir(parents=True, exist_ok=True)
     (root / ci.BANK_STORE).write_text(json.dumps(doc if doc is not None else store((URL, HEX))), encoding="utf-8")
     for rid in goldens:
@@ -94,24 +96,30 @@ def test_the_bank_jobs_are_advisory_and_say_where_they_run(capsys):
 # ------------------------------------------- the store has published no set
 
 
-def test_an_empty_store_runs_neither_job_and_each_warns_once(tmp_path):
-    """While the store's fields are empty nothing is installed, fetched or
-    replayed, the line says why, and each advisory job that was not run
-    warns on GitHub once, in its own name."""
+def test_an_empty_store_replays_neither_set_and_each_warns_once(tmp_path):
+    """While the store's fields are empty nothing is installed into the
+    job's interpreter, fetched or replayed, the line says why, and each
+    advisory job warns on GitHub once. The weekly job's bank tools' list is
+    no part of the bank (L12), so it is still installed, into a venv of its
+    own, and its licences read; the store's step warns in its own name."""
     root = bank_tree(tmp_path, store())
     fake = Fake()
     ctx = linux(root, fake, install=True, env={"GITHUB_ACTIONS": "true"})
     assert ci.run_jobs(ctx, ["bank", "bank-full"]) == 0
-    assert fake.lines == []
+    assert len(fake.lines) == 3 and all("bank-tools-venv" in line for line in fake.lines), fake.lines
+    assert not fake.ran("-e emet-") and not fake.ran("--fetch") and not fake.ran("replay.py")
     assert ci.NO_STORE == "the generated bank's public store, emet-testaudio (0.5.6-D4), has published no set yet"
     warnings = [line for line in ctx.out.text.splitlines() if line.startswith("::warning")]
     assert warnings == [f"::warning title=bank (advisory)::not run: {ci.NO_STORE}",
-                        f"::warning title=bank-full (advisory)::not run: {ci.NO_STORE}"]
+                        ci.annotation("bank-full: store (advisory)", f"not run here: {ci.NO_STORE}")]
     assert "=== bank: bank (advisory)\n" in ctx.out.text
-    assert last_line(ctx) == "ci: all green, 0 jobs, 2 not run here (bank, bank-full)"
+    assert last_line(ctx) == "ci: all green, 1 job, 2 not run here (bank, bank-full/store)"
     laptop = context(root, Fake())
     results = [ci.run_job(laptop, ci.BY_KEY[key]) for key in ("bank", "bank-full")]
-    assert [(r.status, r.reason) for r in results] == [(ci.NOT_RUN, ci.NO_STORE)] * 2
+    assert [(r.status, r.reason) for r in results] == [
+        (ci.NOT_RUN, ci.NO_STORE),
+        (ci.NOT_RUN, f"{ci.NO_STORE}; needs {ci.BANK_REQUIREMENTS} in a venv of its own, which this job installs "
+                     "only under --install")]
 
 
 def test_the_repositorys_store_reads_as_whole_or_empty_for_each_set():
@@ -302,6 +310,89 @@ def test_the_full_set_reads_its_own_entry(tmp_path):
     assert ci.run_job(linux(root, fake), ci.BY_KEY["bank-full"]).status == ci.PASSED
     assert f"--fetch {FULL_URL} --sha256 {'f' * 64}" in fake.ran("--fetch")[0]
     assert words(fake.ran("replay.py")[0])[2].endswith("genbank-full-2026-11-26")
+
+
+# ------------------------------------------------- the bank tools' pinned list
+
+VENV_PY = os.path.join("bank-tools-venv", "bin", "python")
+
+
+def full_set(tmp_path: Path, fake: Fake, **how):
+    root = bank_tree(tmp_path, store((URL, HEX), (FULL_URL, HEX)))
+    fake.on("--fetch", do=fetched())
+    return root, linux(root, fake, install=True, **how)
+
+
+def test_the_weekly_job_installs_the_bank_tools_list_into_a_venv_of_its_own_and_reads_its_licences(tmp_path):
+    """L12 (0.5.7's L40): `tools/bank/requirements.txt` as its own header
+    says, `pip install -r` into a venv of its own under the temp folder,
+    then the licence gate's `--requirements` form over that venv. Nothing
+    of the list goes into the job's interpreter, and nothing into the tree."""
+    fake = Fake()
+    root, ctx = full_set(tmp_path, fake)
+    before = snapshot(root)
+    result = ci.run_job(ctx, ci.BY_KEY["bank-full"])
+    assert result.status == ci.PASSED and not result.parts_failed_advisory, ctx.out.text
+    assert [r.step.key for r in result.steps][-2:] == ["tools-lock", "tools-licences"]
+    assert all(r.step.advisory for r in result.steps[-2:])
+    made, installed, licences = fake.lines[-3:]
+    assert made.startswith(f"{PY} -m venv {TEMP}") and made.endswith("bank-tools-venv")
+    assert words(installed)[0].startswith(TEMP) and words(installed)[0].endswith(VENV_PY)
+    assert words(installed)[1:] == ["-m", "pip", "install", "--disable-pip-version-check", "-r", ci.BANK_REQUIREMENTS]
+    assert words(licences)[:5] == [PY, "tools/check_licences.py", "--requirements", ci.BANK_REQUIREMENTS, "--python"]
+    assert words(licences)[5] == words(installed)[0]
+    assert not [line for line in fake.ran(ci.BANK_REQUIREMENTS) if line.startswith(f"{PY} -m pip")]
+    assert snapshot(root) == before
+    ctx.close()
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+def test_the_small_set_on_a_pull_request_reads_no_tools_list(tmp_path):
+    fake = Fake().on("--fetch", do=fetched())
+    result = ci.run_job(linux(bank_tree(tmp_path), fake, install=True), ci.BY_KEY["bank"])
+    assert result.status == ci.PASSED
+    assert "tools-lock" not in [r.step.key for r in result.steps] and not fake.ran("bank-tools-venv")
+
+
+def test_the_tools_list_is_read_whatever_the_bank_did(tmp_path):
+    """A fetch the store's hash refuses stops the bank's steps; the list is
+    no part of them and is still installed and read."""
+    fake = Fake().on("--fetch", code=1, out="nothing was kept\n")      # first, so it answers before full_set's
+    _, ctx = full_set(tmp_path, fake)
+    result = ci.run_job(ctx, ci.BY_KEY["bank-full"])
+    outcomes = {r.step.key: r.outcome.status for r in result.steps}
+    assert outcomes["fetch"] == ci.FAILED and "replay" not in outcomes
+    assert outcomes["tools-lock"] == outcomes["tools-licences"] == ci.PASSED
+    assert result.status == ci.FAILED and result.reason == "fetch: generate.py --fetch exited 1, so no bank was kept"
+
+
+def test_a_tools_list_that_does_not_install_or_pass_the_gate_warns_and_leaves_the_replay_green(tmp_path):
+    """Both steps are advisory, inside an advisory job and after it
+    graduates: a pin with no release, or a licence off the list, is a
+    warning in its own name, and the replay's verdict stands."""
+    fake = Fake().on(f"-r {ci.BANK_REQUIREMENTS}", code=1, out="ERROR: No matching distribution found\n")
+    root, ctx = full_set(tmp_path, fake, env={"GITHUB_ACTIONS": "true"})
+    result = ci.run_job(ctx, ci.BY_KEY["bank-full"])
+    assert result.status == ci.PASSED and result.parts_failed_advisory == ["bank-full/tools-lock"]
+    assert {r.step.key: r.outcome for r in result.steps}["tools-licences"] == ci.Outcome(
+        ci.NOT_RUN, f"the step before installed no venv from {ci.BANK_REQUIREMENTS}")
+    assert ci.annotation("bank-full: tools-lock (advisory)", "exit 1") in ctx.out.text
+    assert not fake.ran("check_licences.py")
+
+    refused = Fake().on("check_licences.py", code=1)
+    _, ctx = full_set(tmp_path / "gate", refused, env={"GITHUB_ACTIONS": "true"})
+    result = ci.run_job(ctx, ci.BY_KEY["bank-full"])
+    assert result.status == ci.PASSED and result.parts_failed_advisory == ["bank-full/tools-licences"]
+    assert ci.verdict([result], strict=True) == (
+        "ci: all green, 1 job, 0 not run here, 1 failed advisory (bank-full/tools-licences)", 0)
+
+
+def test_the_laptop_without_install_names_the_tools_list_not_run(tmp_path):
+    root = bank_tree(tmp_path, store((URL, HEX), (FULL_URL, HEX)))
+    fake = Fake().on("--fetch", do=fetched())
+    result = ci.run_job(linux(root, fake), ci.BY_KEY["bank-full"])
+    assert result.status == ci.PASSED and result.parts_not_run == ["bank-full/tools-licences"]
+    assert not fake.ran("bank-tools-venv") and not fake.ran("-m venv")
 
 
 # ------------------------------------------------------------ the workflows

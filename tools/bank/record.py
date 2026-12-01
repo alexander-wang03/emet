@@ -87,6 +87,34 @@ Why each rule holds:
                     its takes not yet excluded is excluded with the reason
                     and the date, so a failed new recording leaves the old one
                     as it was.
+    the gain        a plan may set its card's switches: `"capture": {"Auto
+    control         Gain Control": "on"}` at its top, and `"off"` on a file.
+                    Before each file each control is read, set where it
+                    differs and read back, and a file whose control reads
+                    otherwise is not recorded: the sitting stops there. The
+                    state found at the start goes back, and is read back,
+                    when the sitting ends however it ends: at its end, at q,
+                    Ctrl-C, a dropped session, SIGTERM or an error. Until it
+                    is back, ~/.local/state/emet/record-capture.json holds
+                    it, so a run that died with a control changed is put
+                    right at the end of the next. ALSA stores the mixer at a
+                    clean shutdown (alsa-restore.service on the Pi, read
+                    2026-12-01), so a control left off comes back off at
+                    boot. The dry run prints each write and runs no amixer.
+    the card by     a plan names its card by its ALSA id,
+    its id          `plughw:CARD=Device,DEV=0`: the Pi pins no card number,
+                    and a power cycle may number the USB cards again.
+                    amixer's -c takes the same id (alsa-utils 1.2.14,
+                    amixer.c, through alsa-lib's snd_card_get_index, read
+                    2026-12-01).
+    provenance      each file's log names the plan's sha256, with CRLF read
+                    as LF, and the commit in the tree's source.json, which
+                    the body runner writes beside the tree it syncs.
+    the metres      at each new place the prompter asks for the tape's
+                    metres from the robot to the speaker's mouth, and writes
+                    them into each manifest there as `distance_m`. Enter
+                    alone leaves it null; a number the plan's position gives
+                    is used as it stands, and nothing is asked.
 
 How the first sample is estimated: the recorder writes the file a block at a
 time, so `now - samples_on_disk / 16000` is never earlier than the true
@@ -123,6 +151,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -175,10 +204,22 @@ LONG_KINDS = frozenset({"long", "talk", "room_tone", "room_response"})
 #: Takes that must not wake the robot.
 NO_WAKE_KINDS = frozenset({"decoy", "talk", "room_tone", "room_response"})
 
-DEFAULT_DEVICE = "plughw:3,0"
+#: The microphone by its ALSA id, which a power cycle keeps (card 3 on
+#: /proc/asound/cards of the Pi, read 2026-12-01); its number may change.
+DEFAULT_DEVICE = "plughw:CARD=Device,DEV=0"
 #: The recorder, as RELEASE_PROCESS.md section 10 has it: a fixed -d.
 RECORDER = ("arecord", "-D", "{device}", "-f", "S16_LE", "-r", str(RATE), "-c", "1",
             "-d", "{seconds}", "{path}")
+#: A capture control a plan sets is a switch, and these are its states.
+SWITCH_STATES = ("on", "off")
+#: Where a run that changed the mixer keeps the state it found, until it is back.
+CAPTURE_STATE_FORMAT = "emet-record-capture/1"
+#: What a tape may read, robot to mouth, in metres.
+MAX_METRES = 20.0
+#: Times the metres are asked at one place before it is left unmeasured.
+METRES_TRIES = 3
+#: The tree this prompter runs from; the body runner's source.json lies beside it.
+TREE = Path(__file__).resolve().parents[2]
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 #: A speaker is an id and never a name (FORMAT.md).
@@ -249,6 +290,10 @@ class PlanFile:
     first_number: int = 1
     #: The recording a file made with --again replaces.
     replaces: str | None = None
+    #: Each capture control's state for this file: the plan's, then the file's own.
+    capture: dict = field(default_factory=dict)
+    #: The controls this file sets away from the plan's, which the screen names.
+    capture_own: dict = field(default_factory=dict)
 
     @property
     def slots(self) -> int:
@@ -268,6 +313,12 @@ class Plan:
     positions: dict
     files: list[PlanFile]
     path: Path | None = None
+    #: Each capture control the plan sets, with the state its files take
+    #: unless a file says otherwise.
+    capture: dict = field(default_factory=dict)
+    #: The plan file's sha256 with CRLF read as LF, so a checkout with
+    #: either line end names the same plan.
+    sha256: str | None = None
 
     @property
     def seconds(self) -> int:
@@ -295,6 +346,28 @@ def _every_for(kinds: set[str], every: float | None, problems: list[str], fid: s
     return float(every)
 
 
+def card_of(device: str) -> str | None:
+    """The card an ALSA device names, by number or by id, as amixer's -c takes it."""
+    m = re.match(r"^(?:plug)?hw:(?:CARD=)?([A-Za-z0-9_]+)", device)
+    return m.group(1) if m else None
+
+
+def _capture(value, where: str, problems: list[str]) -> dict[str, str]:
+    """The control names a plan's or a file's capture field sets, each on or off."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not value:
+        problems.append(f"{where}: capture names each control it sets, on or off")
+        return {}
+    out: dict[str, str] = {}
+    for name, state in value.items():
+        if not isinstance(name, str) or not name.strip() or state not in SWITCH_STATES:
+            problems.append(f"{where}: capture {name!r} is {state!r}; a control a plan sets is a switch, on or off")
+        else:
+            out[name] = state
+    return out
+
+
 def parse_plan(doc: dict, path: Path | None = None) -> Plan:
     """Check a plan and expand its phrases into takes. Every rule in the
     module docstring that a plan can break is checked here, before any
@@ -311,6 +384,9 @@ def parse_plan(doc: dict, path: Path | None = None) -> Plan:
     elif not SPEAKER_RE.match(str(speaker)):
         problems.append(f"speaker {speaker!r} is not an id like s01: a speaker is an id and never a name")
     device = doc.get("device", DEFAULT_DEVICE)
+    baseline = _capture(doc.get("capture"), "the plan", problems)
+    if baseline and card_of(str(device)) is None:
+        problems.append(f"device {device!r} names no card, and the plan sets its capture controls")
     lead = float(doc.get("lead_s", MIN_LEAD_S))
     retake_default = int(doc.get("retake_slots", 1))
     positions = doc.get("positions") or {}
@@ -369,8 +445,14 @@ def parse_plan(doc: dict, path: Path | None = None) -> Plan:
                 say = t.say_s if t.say_s is not None else PAUSE_SAY_S
                 if say + t.pause_s + 1.5 > every:
                     problems.append(f"{fid}: {t.phrase} holds {t.pause_s} s after {say} s, too long for a {every} s slot")
+        own = _capture(fd.get("capture"), fid, problems)
+        if set(own) - set(baseline):
+            problems.append(f"{fid}: capture sets {sorted(set(own) - set(baseline))}, which the plan's own capture "
+                            "does not name; the plan names each control with the state the other files take")
         pf = PlanFile(id=fid, kind=kind, at=at, where=dict(positions[at], position=at),
-                      every_s=every, lead_s=file_lead, retake_slots=retakes, takes=takes, say=fd.get("say"))
+                      every_s=every, lead_s=file_lead, retake_slots=retakes, takes=takes, say=fd.get("say"),
+                      capture=dict(baseline, **own),
+                      capture_own={k: v for k, v in own.items() if v != baseline.get(k)})
         exact = pf.lead_s + pf.every_s * pf.slots + TAIL_S
         if abs(exact - round(exact)) > 1e-9:
             problems.append(f"{fid}: {exact} s is not a whole number of seconds, which arecord's -d needs")
@@ -386,11 +468,20 @@ def parse_plan(doc: dict, path: Path | None = None) -> Plan:
     if problems:
         raise PlanError("\n".join(problems))
     return Plan(id=pid, title=doc.get("title", pid), speaker=speaker, device=device,
-                positions=positions, files=files, path=path)
+                positions=positions, files=files, path=path, capture=baseline)
+
+
+def text_sha256(raw: bytes) -> str:
+    """A text file's sha256 with its line ends as LF, as generate.py hashes
+    its lists, so the laptop's CRLF checkout and the Pi's LF tree agree."""
+    return hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def load_plan(path: Path) -> Plan:
-    return parse_plan(json.loads(Path(path).read_text(encoding="utf-8")), Path(path))
+    raw = Path(path).read_bytes()
+    plan = parse_plan(json.loads(raw.decode("utf-8")), Path(path))
+    plan.sha256 = text_sha256(raw)
+    return plan
 
 
 # ---------------------------------------------------------------- the big font
@@ -446,6 +537,9 @@ FONT = {
     ":": "...../.##../.##../...../.##../.##../.....",
     "(": "...#./..#../.#.../.#.../.#.../..#../...#.",
     ")": ".#.../..#../...#./...#./...#./..#../.#...",
+    # A bracket marks how a take is said ("[rising]"), which is never said.
+    "[": ".###./.#.../.#.../.#.../.#.../.#.../.###.",
+    "]": ".###./...#./...#./...#./...#./...#./.###.",
 }
 GLYPH_W = 6  # five dots and a gap
 
@@ -517,21 +611,33 @@ class NoKeys:
     def ask(self, prompt: str) -> str:
         return "go"
 
+    def line(self, prompt: str) -> str:
+        """A line typed and ended with Enter; here always an empty one."""
+        return ""
+
 
 class ScriptedKeys(NoKeys):
     """Keys pressed while a given slot of a given file is on screen, each
     once: {(file_id, slot_index): key}. The dry run's --dry-keys and the
-    tests use it."""
+    tests use it. `answers` answer the questions between files, and `lines`
+    the lines asked for, in turn."""
 
-    def __init__(self, presses: dict[tuple[str, int], str], answers: list[str] | None = None) -> None:
+    def __init__(self, presses: dict[tuple[str, int], str], answers: list[str] | None = None,
+                 lines: list[str] | None = None) -> None:
         self.presses = dict(presses)
         self.answers = list(answers or [])
+        self.lines = list(lines or [])
+        self.asked: list[str] = []
 
     def poll(self, file_id: str, slot: int) -> str | None:
         return self.presses.pop((file_id, slot), None)
 
     def ask(self, prompt: str) -> str:
         return self.answers.pop(0) if self.answers else "go"
+
+    def line(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return self.lines.pop(0) if self.lines else ""
 
 
 class TerminalKeys:
@@ -577,6 +683,25 @@ class TerminalKeys:
                 return "go"
             if ch in ("s", "q"):
                 return {"s": "skip", "q": "quit"}[ch]
+
+    def line(self, prompt: str) -> str:
+        """A short line ended by Enter. cbreak mode echoes nothing, so each
+        key is written back here, and a backspace takes the last one away."""
+        print(prompt, flush=True)
+        typed = ""
+        while True:
+            ch = self._read(None)
+            if ch in ("\r", "\n"):
+                print(flush=True)
+                return typed
+            if ch in ("\x7f", "\b"):
+                if typed:
+                    typed = typed[:-1]
+                    sys.stdout.write("\b \b")
+            elif ch and ch.isprintable() and len(typed) < 12:
+                typed += ch
+                sys.stdout.write(ch)
+            sys.stdout.flush()
 
 
 def next_line(entry: "Entry | None") -> str:
@@ -789,6 +914,7 @@ def where_line(f: PlanFile) -> str:
         bits.append(f"facing {w['facing']}")
     if w.get("noise"):
         bits.append(f"noise: {w['noise']}")
+    bits.extend(f"{name} {state}" for name, state in f.capture_own.items())
     return ", ".join(bits)
 
 
@@ -869,11 +995,11 @@ def _num(x: float) -> float | int:
 def read_capture_level(device: str) -> str | None:
     """The card's capture controls as amixer prints them, for the manifest.
     amixer reads the mixer only and opens no stream."""
-    m = re.match(r"^(?:plug)?hw:(?:CARD=)?(\w+)", device)
-    if not m or not shutil.which("amixer"):
+    card = card_of(device)
+    if not card or not shutil.which("amixer"):
         return None
     try:
-        out = subprocess.run(["amixer", "-c", m.group(1), "scontents"], capture_output=True,
+        out = subprocess.run(["amixer", "-c", card, "scontents"], capture_output=True,
                              text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -885,6 +1011,247 @@ def read_capture_level(device: str) -> str | None:
         elif name and re.match(r"^\s+(Mono|Front Left|Front Right):", line):
             parts.append(f"{name}: {line.split(':', 1)[1].strip()}")
     return "; ".join(parts) or None
+
+
+# ---------------------------------------------------------------- the capture controls
+
+def amixer_command(card: str, control: str, state: str | None = None) -> list[str]:
+    """amixer's read of one control, or its write of one state."""
+    if state is None:
+        return ["amixer", "-c", card, "sget", control]
+    return ["amixer", "-q", "-c", card, "sset", control, state]
+
+
+def switch_state(text: str) -> str | None:
+    """'on' or 'off' when every channel line amixer printed for a control
+    ends in that state, as `  Mono: Playback [on]` does; else None."""
+    states = {hits[-1] for hits in (re.findall(r"\[(on|off)\]", ln) for ln in text.splitlines()) if hits}
+    return states.pop() if len(states) == 1 else None
+
+
+class Amixer:
+    """One card's switches through amixer, which reads and writes the mixer
+    and opens no stream. The tests stand a fake in for `run`."""
+
+    dry = False
+
+    def __init__(self, card: str, run=subprocess.run) -> None:
+        self.card = card
+        self.run = run
+
+    def command(self, control: str, state: str | None = None) -> list[str]:
+        return amixer_command(self.card, control, state)
+
+    def read(self, control: str) -> str | None:
+        try:
+            done = self.run(self.command(control), capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return switch_state(done.stdout or "") if done.returncode == 0 else None
+
+    def write(self, control: str, state: str) -> None:
+        try:
+            self.run(self.command(control, state), capture_output=True, text=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass  # the read-back says whether it took
+
+
+class DryMixer:
+    """The dry run's mixer: each control starts as the plan has it, a write
+    is kept, and amixer never runs."""
+
+    dry = True
+
+    def __init__(self, card: str, start: dict[str, str]) -> None:
+        self.card = card
+        self.state = dict(start)
+
+    def command(self, control: str, state: str | None = None) -> list[str]:
+        return amixer_command(self.card, control, state)
+
+    def read(self, control: str) -> str | None:
+        return self.state.get(control)
+
+    def write(self, control: str, state: str) -> None:
+        self.state[control] = state
+
+
+def capture_state_path() -> Path:
+    """Where a run that changed the mixer keeps the state it found until it is back."""
+    return Path.home() / ".local" / "state" / "emet" / "record-capture.json"
+
+
+class Capture:
+    """A plan's capture controls through one sitting: each file's state set
+    and read back before its recorder starts, and the state found at the
+    start put back when the sitting ends."""
+
+    def __init__(self, plan: Plan, mixer, note: Callable[[str], None], state_path: Path | None) -> None:
+        self.plan = plan
+        self.mixer = mixer
+        self.note = note
+        self.state_path = state_path
+        #: The state to put back at the end, once read.
+        self.found: dict[str, str] | None = None
+
+    def _tag(self) -> str:
+        return " (a dry run: amixer is not run)" if self.mixer.dry else ""
+
+    def _left(self) -> dict[str, str]:
+        """The state an earlier run found and never put back, from its note."""
+        if self.state_path is None or not self.state_path.exists():
+            return {}
+        try:
+            doc = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.note(f"{self.state_path} cannot be read; the state found now is put back at the end")
+            return {}
+        if doc.get("format") != CAPTURE_STATE_FORMAT or doc.get("card") != self.mixer.card:
+            return {}
+        return {k: v for k, v in (doc.get("found") or {}).items() if k in self.plan.capture and v in SWITCH_STATES}
+
+    def start(self) -> list[str]:
+        """Read each control once; a control that cannot be read refuses the sitting."""
+        if self.found is not None:
+            return []
+        now: dict[str, str] = {}
+        problems = []
+        for name in self.plan.capture:
+            state = self.mixer.read(name)
+            if state is None:
+                problems.append(f"{name} on card {self.mixer.card} does not read as on or off "
+                                f"({shlex.join(self.mixer.command(name))}), and the plan sets it for each file")
+            else:
+                now[name] = state
+        if problems:
+            return problems
+        found = dict(now)
+        left = self._left()
+        if left:
+            found.update(left)
+            self.note(f"an earlier sitting changed the capture controls and never put them back ({self.state_path}); "
+                      "it found " + ", ".join(f"{k} {v}" for k, v in left.items()) + ", which goes back at the end")
+        for name, state in now.items():
+            if name not in left and state != self.plan.capture[name]:
+                self.note(f"{name} is {state} at the start, where the plan's files take {self.plan.capture[name]} "
+                          "outside any block. A sitting stopped inside a block leaves a note, and there is none, so "
+                          f"{state} is taken as chosen: each file is set as the plan says, and {state} goes back at the end")
+        self.found = found
+        return []
+
+    def _keep_found(self) -> None:
+        if self.state_path is None:
+            return
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        doc = {"format": CAPTURE_STATE_FORMAT, "card": self.mixer.card, "found": self.found,
+               "by": "tools/bank/record.py", "plan": self.plan.id}
+        tmp = self.state_path.with_name(self.state_path.name + ".tmp")
+        tmp.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8", newline="\n")
+        os.replace(tmp, self.state_path)
+
+    def apply(self, f: PlanFile) -> list[str]:
+        """Set each control to the file's state where it differs, and read
+        it back. A problem means the file must not be recorded."""
+        problems = self.start()
+        if problems:
+            return problems
+        for name, want in f.capture.items():
+            now = self.mixer.read(name)
+            if now == want:
+                continue
+            self._keep_found()
+            self.mixer.write(name, want)
+            back = self.mixer.read(name)
+            if back != want:
+                return [f"{f.id}: {name} reads {back or 'nothing'} after it was set {want}; this file is not "
+                        "recorded and the sitting stops here"]
+            self.note(f"{f.id}: {name} set {want}, read back {back} (it was {now or 'unread'}){self._tag()}")
+        return []
+
+    def restore(self) -> list[str]:
+        """Put back the state found at the start and read it back; print both."""
+        if self.found is None:
+            return []
+        problems = []
+        for name, was in self.found.items():
+            now = self.mixer.read(name)
+            if now != was:
+                self.mixer.write(name, was)
+                now = self.mixer.read(name)
+            if now == was:
+                self.note(f"{name}: {was} at the start, {now} now, read back{self._tag()}")
+            else:
+                problems.append(f"{name} reads {now or 'nothing'} after it was put back {was}: set it with "
+                                + shlex.join(self.mixer.command(name, was)))
+        for p in problems:
+            self.note(f"problem: {p}")
+        if not problems and self.state_path is not None:
+            self.state_path.unlink(missing_ok=True)
+        return problems
+
+
+# ---------------------------------------------------------------- what the log says recorded it
+
+def read_source(tree: Path) -> tuple[Path, dict | None, str | None]:
+    """(where source.json is, its record, why it could not be read). The
+    body runner writes it beside the tree it syncs."""
+    path = tree.parent / "source.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return path, None, "there is none"
+    except (OSError, ValueError) as exc:
+        return path, None, f"it cannot be read ({type(exc).__name__})"
+    if not isinstance(doc, dict) or not isinstance(doc.get("head"), str):
+        return path, None, "it names no head"
+    return path, doc, None
+
+
+def provenance(plan: Plan, tree: Path) -> list[str]:
+    """The log's lines naming the plan and the tree that recorded the file."""
+    where = plan.path.as_posix() if plan.path is not None else f"plan {plan.id}, read from no file"
+    lines = [f"plan: {where}, sha256 {plan.sha256 or 'unknown'} (CRLF read as LF)"]
+    path, doc, why = read_source(tree)
+    if doc is None:
+        lines.append(f"tree: {tree}, its commit unknown: {path} {why}")
+    else:
+        lines.append(f"tree: {doc['head']} ({doc.get('kind', 'kind unstated')}, {doc.get('ref', 'ref unstated')}), "
+                     f"from {path}")
+    return lines
+
+
+# ---------------------------------------------------------------- the metres at each place
+
+def parse_metres(text: str) -> float | None:
+    """The tape's metres as typed: None for nothing, else a number above 0
+    and up to MAX_METRES, to the centimetre. ValueError says what is wrong."""
+    t = text.strip().lower().removesuffix("m").strip().replace(",", ".")
+    if not t:
+        return None
+    try:
+        m = round(float(t), 2)
+    except ValueError:
+        raise ValueError(f"{text.strip()!r} is not a number of metres") from None
+    if not (math.isfinite(m) and 0 < m <= MAX_METRES):
+        raise ValueError(f"{t} m is outside 0 to {MAX_METRES:g} m, to the centimetre")
+    return m
+
+
+def ask_metres(f: PlanFile, keys, screen) -> float | None:
+    """Ask for the tape's metres at the place a file is recorded."""
+    for _ in range(METRES_TRIES):
+        text = keys.line(f"\nAt a new place, {where_line(f)}: type the tape's metres from the robot to your mouth, "
+                         "then Enter. Enter alone leaves it unmeasured.")
+        try:
+            m = parse_metres(text)
+        except ValueError as exc:
+            screen.note(f"{exc}; type it again")
+            continue
+        screen.note(f"{f.at}: {m:g} m, written into each manifest at this place" if m is not None
+                    else f"{f.at}: no metres given; distance_m stays null")
+        return m
+    screen.note(f"{f.at}: no metres after {METRES_TRIES} tries; distance_m stays null")
+    return None
 
 
 def manifest_head(f: PlanFile, plan: Plan, device: str, level: str | None,
@@ -964,7 +1331,7 @@ def close_wav(path: Path) -> tuple[str, int, float, int]:
 
 def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, recorder,
                 popen=subprocess.Popen, device: str, level: Callable[[str], str | None],
-                today: str, wall: Callable[[], datetime.datetime]) -> FileResult:
+                today: str, wall: Callable[[], datetime.datetime], made_by: list[str] | None = None) -> FileResult:
     wav = bank / "audio" / f"{f.id}.wav"
     man = bank / "manifests" / f"{f.id}.json"
     res = FileResult(id=f.id, manifest=man, wav=wav)
@@ -978,6 +1345,7 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
     doc = manifest_head(f, plan, device, level(device), wall())
     log = open(bank / "logs" / f"{f.id}.txt", "w", encoding="utf-8")
     log.write(f"command: {' '.join(cmd)}\nlaunched: {doc['start_time']}\n")
+    log.writelines(line + "\n" for line in made_by or [])
     log.flush()
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": log}
     if os.name == "posix":
@@ -985,7 +1353,11 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
     else:
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     launched = clock.now()
-    proc = popen(cmd, **kwargs)
+    try:
+        proc = popen(cmd, **kwargs)
+    except BaseException:
+        log.close()
+        raise
     est = StartEstimate(wav, launched)
     queue = (list(f.entries) if f.entries else
              [Entry(t, number=f.first_number + i) for i, t in enumerate(f.takes)])
@@ -1249,7 +1621,8 @@ def retake_files(f: PlanFile, entries: list[Entry], round_no: int) -> list[PlanF
         suffix = f"-retake{round_no}" + (f"{chr(ord('a') + part - 1)}" if part > 1 or rest else "")
         out.append(PlanFile(id=f.id + suffix, kind=f.kind, at=f.at, where=f.where, every_s=f.every_s,
                             lead_s=f.lead_s, retake_slots=f.retake_slots, takes=[e.take for e in chunk],
-                            say=f"retakes of {f.id}", entries=chunk))
+                            say=f"retakes of {f.id}", entries=chunk, capture=f.capture,
+                            capture_own=f.capture_own))
     return out
 
 
@@ -1261,10 +1634,12 @@ class SittingResult:
     skipped: list[str] = field(default_factory=list)
     left: list[str] = field(default_factory=list)
     stopped: bool = False
+    #: Why the sitting stopped before a recorder, and what could not be put back.
+    refused: list[str] = field(default_factory=list)
 
     @property
     def problems(self) -> list[str]:
-        return [p for r in self.files for p in r.problems]
+        return [p for r in self.files for p in r.problems] + self.refused
 
 
 def lock_path() -> Path:
@@ -1336,7 +1711,11 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
                 level: Callable[[str], str | None] = read_capture_level,
                 only: set[str] | None = None, start_from: str | None = None,
                 today: str | None = None,
-                wall: Callable[[], datetime.datetime] | None = None) -> SittingResult:
+                wall: Callable[[], datetime.datetime] | None = None,
+                capture: Capture | None = None, tree: Path = TREE) -> SittingResult:
+    """Record the plan's files in order. With `capture`, each file's
+    controls are set and read back before its recorder starts, and the state
+    found at the start goes back however the sitting ends."""
     device = device or plan.device
     today = today or datetime.date.today().isoformat()
     wall = wall or (lambda: datetime.datetime.now().astimezone())
@@ -1347,42 +1726,61 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
         files = files[ids.index(start_from):]
     if only:
         files = [f for f in files if f.id in only]
-    for i, f in enumerate(files):
-        if (bank / "manifests" / f"{f.id}.json").exists():
-            screen.note(f"{f.id}: recorded already, skipped")
-            out.skipped.append(f.id)
-            continue
-        answer = keys.ask(f"\nnext: {f.id}, {f.seconds} s, {len(f.takes)} takes at {where_line(f)}"
-                          + (f". {f.say}" if f.say else "")
-                          + f"\nEnter starts it, s skips it, q ends the sitting ({i + 1} of {len(files)})")
-        if answer == "quit":
-            break
-        if answer == "skip":
-            out.skipped.append(f.id)
-            continue
-        pending = [f]
-        round_no = 0
-        while pending:
-            cur = pending.pop(0)
-            res = record_file(cur, plan, bank, clock=clock, screen=screen, keys=keys,
-                              recorder=recorder, popen=popen, device=device, level=level,
-                              today=today, wall=wall)
-            out.files.append(res)
-            report_file(res, screen)
-            if res.stopped:
-                out.stopped = True
-                out.left.extend(str(e.retake_of) for e in res.leftover)
-                return out
-            if res.leftover:
-                round_no += 1
-                more = retake_files(cur, res.leftover, round_no)
-                ans = keys.ask(f"{len(res.leftover)} retake(s) left over from {cur.id}. Stay where you are: "
-                               f"Enter records them now ({', '.join(m.id for m in more)}), s leaves them")
-                if ans == "go":
-                    pending.extend(more)
-                else:
+    made_by = provenance(plan, tree)
+    #: The place the speaker last stood for a file, and the metres there.
+    place: str | None = None
+    metres: float | None = None
+    try:
+        for i, f in enumerate(files):
+            if (bank / "manifests" / f"{f.id}.json").exists():
+                screen.note(f"{f.id}: recorded already, skipped")
+                out.skipped.append(f.id)
+                continue
+            answer = keys.ask(f"\nnext: {f.id}, {f.seconds} s, {len(f.takes)} takes at {where_line(f)}"
+                              + (f". {f.say}" if f.say else "")
+                              + f"\nEnter starts it, s skips it, q ends the sitting ({i + 1} of {len(files)})")
+            if answer == "quit":
+                break
+            if answer == "skip":
+                out.skipped.append(f.id)
+                continue
+            if f.at != place:
+                place = f.at
+                metres = None if f.where.get("distance_m") is not None else ask_metres(f, keys, screen)
+            if metres is not None:
+                f = replace(f, where=dict(f.where, distance_m=metres))
+            pending = [f]
+            round_no = 0
+            while pending:
+                cur = pending.pop(0)
+                refused = capture.apply(cur) if capture is not None else []
+                if refused:
+                    out.refused.extend(refused)
+                    for p in refused:
+                        screen.note(f"  problem: {p}")
+                    return out
+                res = record_file(cur, plan, bank, clock=clock, screen=screen, keys=keys,
+                                  recorder=recorder, popen=popen, device=device, level=level,
+                                  today=today, wall=wall, made_by=made_by)
+                out.files.append(res)
+                report_file(res, screen)
+                if res.stopped:
+                    out.stopped = True
                     out.left.extend(str(e.retake_of) for e in res.leftover)
-    return out
+                    return out
+                if res.leftover:
+                    round_no += 1
+                    more = retake_files(cur, res.leftover, round_no)
+                    ans = keys.ask(f"{len(res.leftover)} retake(s) left over from {cur.id}. Stay where you are: "
+                                   f"Enter records them now ({', '.join(m.id for m in more)}), s leaves them")
+                    if ans == "go":
+                        pending.extend(more)
+                    else:
+                        out.left.extend(str(e.retake_of) for e in res.leftover)
+        return out
+    finally:
+        if capture is not None:
+            out.refused.extend(capture.restore())
 
 
 def report_file(res: FileResult, screen) -> None:
@@ -1425,6 +1823,23 @@ def write_silence(seconds: str, path: str) -> int:
     return 0
 
 
+def install_stop_signals() -> None:
+    """SIGHUP, a dropped SSH session, and SIGTERM, a shutdown, stop the
+    prompting the way Ctrl-C does, so the capture controls go back and the
+    lock is freed; the recorder, in its own session, runs to its end. Only
+    the first stops: a second, while the state goes back, is passed over."""
+    stopping: list[int] = []
+
+    def _stop(*_: object) -> None:
+        if not stopping:
+            stopping.append(1)
+            raise Stopped()
+
+    for name in ("SIGHUP", "SIGTERM"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _stop)
+
+
 def parse_dry_keys(text: str) -> dict[tuple[str, int], str]:
     out: dict[tuple[str, int], str] = {}
     for item in filter(None, (s.strip() for s in text.split(","))):
@@ -1465,6 +1880,10 @@ def main(argv: list[str] | None = None) -> int:
     print(summary(plan))
     if args.check:
         print("The numbers run through the sitting; each prompt's screen shows its take's.")
+        if plan.capture:
+            print("Capture: record.py sets " + ", ".join(f"{k} {v}" for k, v in plan.capture.items())
+                  + " before each file, or the state a file names below, reads each back, and puts back the "
+                  "state it found when the sitting ends.")
         for f in plan.files:
             print(f"\n{f.id}  ({f.seconds} s, {where_line(f)})" + (f"\n      {f.say}" if f.say else ""))
             for n, t in enumerate(f.takes, f.first_number):
@@ -1483,12 +1902,17 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if found else 0
     only = set(args.only.split(",")) if args.only else None
     recorder = json.loads(args.recorder) if args.recorder else list(RECORDER)
+    card = card_of(args.device or plan.device)
     if args.dry_run:
         if not args.recorder:
             recorder = [sys.executable, str(Path(__file__).resolve()), "--write-silence", "{seconds}", "{path}"]
+        capture = None
+        if plan.capture:
+            print("dry run: amixer is not run; each capture control starts as the plan has it")
+            capture = Capture(plan, DryMixer(card or "", plan.capture), note=print, state_path=None)
         dry = dict(clock=VirtualClock(), screen=with_cues(DryScreen(bell=args.bell), args.cues),
                    keys=ScriptedKeys(parse_dry_keys(args.dry_keys)), recorder=recorder,
-                   device=args.device, level=lambda d: None)
+                   device=args.device, level=lambda d: None, capture=capture)
         if args.again:
             bank = (args.bank or Path("~/voicebank")).expanduser()
             try:
@@ -1533,6 +1957,16 @@ def main(argv: list[str] | None = None) -> int:
                 plan_again(plan, bank, args.again)
             except AgainError as exc:
                 refusals.append(str(exc))
+        capture = None
+        if plan.capture:
+            if card is None:
+                refusals.append(f"device {args.device or plan.device!r} names no card, and the plan sets its "
+                                "capture controls")
+            elif not shutil.which("amixer"):
+                refusals.append("amixer is not on PATH, and the plan sets its capture controls")
+            else:
+                capture = Capture(plan, Amixer(card), note=print, state_path=capture_state_path())
+                refusals.extend(capture.start())
         if refusals:
             for r in refusals:
                 print(f"record: {r}", file=sys.stderr)
@@ -1543,16 +1977,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if missing:
             print(f"note: bank.json has no record of {sorted(missing)}; add one before check.py runs")
-        if hasattr(signal, "SIGHUP"):
-            # A dropped SSH session stops the prompting the way Ctrl-C does;
-            # the recorder, in its own session, runs to its end.
-            def _hup(*_: object) -> None:
-                raise Stopped()
-            signal.signal(signal.SIGHUP, _hup)
+        install_stop_signals()
         try:
             with TerminalKeys() as keys:
                 real = dict(clock=RealClock(), screen=with_cues(Screen(plain=args.plain, bell=args.bell), args.cues), keys=keys,
-                            recorder=recorder, device=args.device)
+                            recorder=recorder, device=args.device, capture=capture)
                 if args.again:
                     res = run_again(plan, bank, args.again, **real)
                 else:

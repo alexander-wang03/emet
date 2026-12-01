@@ -93,11 +93,15 @@ def test_a_bracket_too_long_to_be_a_tag_is_released_unchanged():
 
 def test_stage_directions_are_dropped_and_not_reported():
     """The prompt forbids them and models write them anyway. Reading
-    "laughs" aloud would be worse than losing it."""
+    "laughs" aloud would be worse than losing it. One that ends a delta is
+    held until the next shows no link's `(` after it, so a reply that ends
+    on it drops it at the flush (0.5.8)."""
     tags = IntentTags()
     clean, found = tags.feed("[laughs] That is funny. [sighs]")
     assert clean == "That is funny. "
     assert found == []
+    assert tags.removed == ["laughs"]
+    assert tags.flush() == ""
     assert tags.removed == ["laughs", "sighs"]
 
 
@@ -313,3 +317,69 @@ def test_an_open_bracket_that_cannot_be_a_tag_is_released_at_flush(held):
     tags = IntentTags()
     tags.feed("It is in section " + held)
     assert tags.flush() == held
+
+
+# ---------------------------------------------------- a link's one-word text
+
+
+def test_a_one_word_link_reaches_the_voice_as_its_text():
+    """0.5.7's stream finding A7 F3, promised for 0.5.8 in
+    `releases/v0.5.7/review/for-the-maintainer.md` 1: the lifter took
+    `[docs]` for a stage direction, and the voice read "Read (example.com)
+    first." The link now stays, and the speech pass reads its text."""
+    from emet_engine.speech import speakable
+
+    tags = IntentTags()
+    clean, found = tags.feed("Read [docs](https://example.com/d) first.")
+    assert clean == "Read [docs](https://example.com/d) first." and found == []
+    assert tags.removed == []
+    assert speakable(clean + tags.flush()) == "Read docs first."
+
+
+@pytest.mark.parametrize(
+    "deltas",
+    [
+        ("Read [docs](https://example.com/d) first.",),
+        ("Read [docs]", "(https://example.com/d) first."),
+        ("Read [do", "cs]", "", "(https://exa", "mple.com/d) first."),
+        ("Read [docs", "](https://example.com/d) first."),
+    ],
+)
+def test_a_link_split_across_deltas_is_still_a_link(deltas):
+    """A `]` that ends a delta holds its word back until the next delta
+    shows the `(`, so where the model's stream broke does not decide."""
+    text, found = feed_all(*deltas)
+    assert text == "Read [docs](https://example.com/d) first." and found == []
+
+
+@pytest.mark.parametrize(
+    "deltas",
+    [("Sure. [laughs]", " Done."), ("Sure. [laughs]", "", " Done."), ("Sure. [laughs] (quietly) Done.",)],
+)
+def test_a_stage_direction_with_no_link_after_it_is_still_dropped(deltas):
+    """Only a `(` straight after the `]` makes a link, as markdown has it."""
+    text, found = feed_all(*deltas)
+    assert text in ("Sure. Done.", "Sure. (quietly) Done.") and found == []
+    assert "laughs" not in text
+
+
+def test_a_tag_with_a_bracket_after_it_is_still_a_tag():
+    """A name in the vocabulary is a tag wherever it stands, so a model
+    cannot make the robot read out `express.curiosity` by writing a `(`."""
+    assert pieces_all("Oh? [express.curiosity](softly) Tell me.") == ["Oh? ", CURIOSITY, "(softly) Tell me."]
+    assert pieces_all("Oh? [signal.offline]", "(x) Fine.") == ["Oh? ", "(x) Fine."]
+
+
+def test_a_tag_at_the_end_of_a_delta_is_reported_at_once():
+    """Only a word that names no intent waits for the next character: a tag
+    ending a delta still acts as soon as the model writes it."""
+    tags = IntentTags()
+    assert tags.pieces("Hm. [express.curiosity]") == ["Hm. ", CURIOSITY]
+
+
+def test_an_image_keeps_its_text_for_the_speech_pass():
+    from emet_engine.speech import speakable
+
+    text, _ = feed_all("See ![door](https://example.com/door.png) here.")
+    assert text == "See ![door](https://example.com/door.png) here."
+    assert speakable(text) == "See door here."

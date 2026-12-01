@@ -153,7 +153,10 @@ LEFT_OUT: dict[str, str] = {
     "tools/plan_file.py::_miscounted": "words a problem's sentence; the plan is refused whatever it says",
     "tools/plan_file.py::_listed": "words a problem's sentence; the plan is refused whatever it says",
     "tools/plan_file.py::_cell_count": "words a problem's sentence; the plan is refused whatever it says",
-    "tools/release_audit.py::Audit.run": "the seam the audit's tests answer git and gh through, so no test runs it",
+    "tools/release_audit.py::Audit.run": ("the seam the audit's tests answer git and gh through, and two tests run "
+                                          "it for its time limit, on a stand-in Popen and on a real child"),
+    "tools/release_audit.py::_end_tree": ("ends a question's processes past its limit; a test holds it on real "
+                                          "processes, which a mutant that kills nothing leaves for a minute"),
     "tools/release_audit.py::Audit.git": "asks git through Audit.run, which the tests replace",
     "tools/release_audit.py::Audit.gh": "asks gh through Audit.run, which the tests replace",
     "tools/release_audit.py::Audit.fix": "keeps the fix printed after a refusal, which no verdict reads",

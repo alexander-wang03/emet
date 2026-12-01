@@ -33,6 +33,14 @@ failed and never from an error's wording. Under `--stats` each turn ends
 with its own line, `turn gap ... ms`, and at a terminal a live line under
 the header shows what the ears hear now (`live_line`). `--events PATH`
 writes what `--stats` prints as JSON records, one a line.
+
+**Since 0.5.8.** The wake engine's boot line names the engine as its plugin
+describes itself (`wake_engine`), so a plugin that reads its version from
+its installed library says which one ran, `sherpa-onnx 2.0.3`. A stage
+whose boot line says `where it sends is not stated` says so on each turn's
+line and in the footer too (`not_stated_stages`). Under `--stats` a run on
+a sound card prints the capture controls of every card that has one after
+the `board` lines (`emet_engine.board.capture_lines`).
 """
 
 from __future__ import annotations
@@ -65,7 +73,7 @@ from emet_engine.body import format_bindings
 from emet_engine.failures import Failure
 from emet_engine.keys import load_keys
 from emet_engine.live import LiveLine
-from emet_engine.metrics import Handover, TurnRecord
+from emet_engine.metrics import NOT_STATED, Handover, TurnRecord
 from emet_engine.session import EngineError, ListenSession, TurnEnd
 from emet_engine.turn import EndReason, Utterance
 
@@ -73,8 +81,10 @@ __all__ = [
     "main",
     "print_run_footer",
     "boot_lines",
+    "not_stated_stages",
     "place_line",
     "provider_lines",
+    "wake_engine",
     "failure_text",
     "print_failure",
     "identity_line",
@@ -357,7 +367,40 @@ def place_line(described: Any, origin: Any) -> str:
     distribution = getattr(origin, "distribution", None)
     if distribution and re.sub(r"[-_.]+", "-", distribution).lower() in OWN_DISTRIBUTIONS:
         return ", on this body"
-    return ", where it sends is not stated"
+    return f", {NOT_STATED}"
+
+
+def not_stated_stages(
+    session: ListenSession, *, transcribe: bool = True, reply: bool = True, speak: bool = True
+) -> tuple[str, ...]:
+    """The stages whose provider line says `where it sends is not stated`,
+    of `stt`, `llm` and `voice`, for the stages a run prints a line for.
+
+    The program sets them on `session.stats` once the providers have
+    started, and each turn's record carries them (0.5.7's L78, D27), so the
+    turn line and the footer say of such a stage what its boot line says.
+    The place is `place_line`'s, read from the same descriptor and origin
+    as the boot line, so the two cannot disagree.
+    """
+    found = []
+    for stage, runs, name, described, group in (
+        ("stt", transcribe, session.stt_name, session.stt_descriptor, GROUP_STT),
+        ("llm", reply, session.chat_name, session.llm_descriptor, GROUP_LLM),
+        ("voice", speak, session.tts_name, session.tts_descriptor, GROUP_TTS),
+    ):
+        if not runs or not name:
+            continue
+        if place_line(described, session.registry.origin(group, name)) == f", {NOT_STATED}":
+            found.append(stage)
+    return tuple(found)
+
+
+def wake_engine(session: ListenSession) -> str:
+    """The wake engine as its boot line names it: the plugin's own
+    `describe().engine`, `pocketsphinx` or `sherpa-onnx 2.0.3`, and the
+    manifest's `audio.wake.engine` when the plugin describes none."""
+    described = getattr(session.descriptor, "engine", None)
+    return str(described) if described else session.engine_name
 
 
 def _where(session: ListenSession, described: Any, group: str, name: str | None) -> str:
@@ -715,8 +758,20 @@ async def _listen(args: argparse.Namespace, board_start: board.BoardReading | No
         chains=getattr(args, "chains", None) or (),
         state=getattr(args, "state", None),
     )
+    capture = read_capture_start(session, stats=args.stats)
     with live_line(session, stats=args.stats):
-        return await _listen_to(session, args, board_start, events, caption=caption, out=out, loaded=loaded)
+        return await _listen_to(
+            session, args, board_start, events, caption=caption, out=out, loaded=loaded, capture_start=capture
+        )
+
+
+def read_capture_start(session: ListenSession, *, stats: bool) -> tuple[board.CaptureReading, ...] | None:
+    """The capture controls as the run found them, before the session
+    starts, under `--stats` on a sound card; None on a replay, whose
+    audio no card captured, and without `--stats`."""
+    if not stats or session.source_name == "wav":
+        return None
+    return board.read_capture()
 
 
 async def _listen_to(
@@ -728,15 +783,17 @@ async def _listen_to(
     caption: Caption,
     out: StatsLines,
     loaded: Any,
+    capture_start: tuple[board.CaptureReading, ...] | None = None,
 ) -> int:
     reply = args.reply or args.speak
     transcribe = args.transcribe or reply
     async with session:
         assert session.descriptor is not None and session.format is not None
         state_warnings(session)
+        session.stats.not_stated = not_stated_stages(session, transcribe=transcribe, reply=reply, speak=args.speak)
         lines = [
             f"listening for {session.phrase!r}",
-            f"  engine   {session.engine_name}",
+            f"  engine   {wake_engine(session)}",
             f"  source   {session.source_name}",
             f"  audio    {session.format.sample_rate} Hz, {session.format.frame_ms:.0f} ms frames",
             f"  patience {session.patience_ms} ms"
@@ -776,7 +833,7 @@ async def _listen_to(
             print(f"\nstopped. heard it {heard} time(s).")
         else:
             print(f"\nsource ended. heard it {heard} time(s).")
-        print_run_footer(session, stats=args.stats, board_start=board_start, events=events)
+        print_run_footer(session, stats=args.stats, board_start=board_start, events=events, capture_start=capture_start)
     return 0
 
 
@@ -873,7 +930,12 @@ async def _print_reply(session: ListenSession, text: str, *, speak: bool = False
 
 
 def print_run_footer(
-    session: ListenSession, *, stats: bool, board_start: board.BoardReading | None = None, events: Any = None
+    session: ListenSession,
+    *,
+    stats: bool,
+    board_start: board.BoardReading | None = None,
+    events: Any = None,
+    capture_start: tuple[board.CaptureReading, ...] | None = None,
 ) -> None:
     """Report what the run cost, if asked, and always report what it lost.
 
@@ -887,8 +949,11 @@ def print_run_footer(
 
     `board_start` is the board as the run found it; with `stats`, the board
     is read a second time here and both readings go above the verdict.
-    `events`, the `--events` writer, gets the footer's record as the
-    footer is printed.
+    `capture_start` is the capture controls as the run found them
+    (`read_capture_start`); on a sound card they are read again here and
+    printed after the board's lines, and a replay prints none. `events`,
+    the `--events` writer, gets the footer's record as the footer is
+    printed.
     """
     if stats:
         board_end = board.read_board() if board_start is not None else None
@@ -897,9 +962,14 @@ def print_run_footer(
         # real sound card can drift, and claiming otherwise for a file would
         # be inventing a measurement.
         live = session.source_name != "wav"
+        capture_end = board.read_capture() if live and capture_start is not None else None
+        if not live:
+            capture_start = None
+        lines += board.capture_lines(capture_start, capture_end)
         print("\n" + session.stats.report(live=live, board=lines))
         if events is not None:
-            events.footer(session.stats, live=live, board_start=board_start, board_end=board_end)
+            events.footer(session.stats, live=live, board_start=board_start, board_end=board_end,
+                          capture_start=capture_start, capture_end=capture_end)
     # What this run learned about this body goes into its state file; only
     # when there is none to keep it in is the person asked to carry it.
     state = getattr(session, "body_state", None)

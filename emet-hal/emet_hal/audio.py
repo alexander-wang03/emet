@@ -340,6 +340,11 @@ class WavSource:
         self._wav = wav
 
     async def read(self) -> bytes | None:
+        # Hand the loop over once a frame, as the live source does while it
+        # awaits its queue: a file read faster than real time otherwise runs
+        # whole in one step, and no other task runs until it ends (0.5.7's
+        # ledger L157, 63 s of the soak under `-X dev`).
+        await asyncio.sleep(0)
         if self._wav is None:
             return None
         channels = self._wav.getnchannels()

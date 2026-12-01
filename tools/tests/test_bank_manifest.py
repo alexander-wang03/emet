@@ -231,6 +231,78 @@ def test_a_cassette_turn_keeps_its_keyterms_as_a_list():
     assert any("credential" in p for p in bank_files.problems(doc, "cassette"))
 
 
+# ------------------------------------------------- a golden's conditions
+
+
+def a_golden(**conditions) -> dict:
+    """A golden of one recording with no wake, under bank v0's conditions and any given."""
+    return {
+        "format": "emet-golden/1", "recording": "t-0.1", "sha256": "1" * 64, "platform": "win32-amd64",
+        "conditions": {"threshold": "1e-15", "start_mean": "carried", "cmninit": "37.7991",
+                       "flags": ["--replay", "--transcribe", "--stats"], **conditions},
+        "footer": {"frames": 25, "wakes": 0, "turns": 0, "name_cut": None}, "wakes": [],
+    }
+
+
+#: Each condition 0.5.8 added, off its default, as replay.py writes it.
+OFF_DEFAULT = {
+    "engine": {"engine": "sherpa-onnx", "engine_version": "2.0.3", "threshold": "0.25", "start_mean": "default",
+               "cmninit": None},
+    "engine_version": {"engine_version": "5.2.0"},
+    "model_sha256": {"model_sha256": "a" * 64},
+    "engine_params": {"engine_params": {"boost": "2.0", "num_threads": "1"}},
+    "phase_ms": {"phase_ms": 40},
+    "a phase in samples": {"phase_ms": 3.3125},
+}
+
+
+def test_bank_v0s_conditions_name_none_of_the_new_keys():
+    """The defaults are pocketsphinx 5.1.1, no model hash and phase 0, and a
+    golden that names none of them is held to them (contract 0.5.8 §2)."""
+    assert bank_files.GOLDEN_DEFAULTS == {"engine": "pocketsphinx", "engine_version": "5.1.1",
+                                          "model_sha256": None, "phase_ms": 0}
+    assert bank_files.problems(a_golden(), "golden") == []
+
+
+@pytest.mark.parametrize("key", list(OFF_DEFAULT))
+def test_each_new_condition_off_its_default_is_a_sound_golden(key):
+    assert bank_files.problems(a_golden(**OFF_DEFAULT[key]), "golden") == []
+
+
+@pytest.mark.parametrize("conditions, expect", [
+    ({"engine": "pocketsphinx", "engine_version": "5.2.0"}, "engine is written only for an engine other than pocketsphinx"),
+    ({"engine_version": "5.1.1"}, "engine_version is written only when it differs"),
+    ({"engine": "sherpa-onnx"}, "another engine names its engine_version"),
+    ({"engine": "Sherpa ONNX", "engine_version": "2.0.3"}, "engine is the wake plugin's name"),
+    ({"engine": "generated", "engine_version": "1"}, "engine is the wake plugin's name"),
+    ({"engine_version": None}, "engine_version is text"),
+    ({"model_sha256": None}, "model_sha256 is 64 lowercase hex digits"),
+    ({"model_sha256": "A" * 64}, "model_sha256 is 64 lowercase hex digits"),
+    ({"phase_ms": 0}, "phase_ms is a number of milliseconds above 0"),
+    ({"phase_ms": -40}, "phase_ms is a number of milliseconds above 0"),
+    ({"phase_ms": True}, "phase_ms is a number of milliseconds above 0"),
+    ({"engine_params": {}}, "engine_params maps a name to its text"),
+    ({"engine_params": {"boost": 2.0}}, "engine_params maps a name to its text"),
+    ({"engine_params": {"model": "C:/models/kws"}}, "a model is recorded by its sha256"),
+    ({"engine_params": {"threshold": "0.25"}}, "the threshold is its own condition"),
+    ({"threshold": None}, "threshold is text"),
+    ({"phase": 40}, "unknown field 'phase'"),
+])
+def test_a_condition_at_its_default_or_misspelt_is_refused(conditions, expect):
+    """A key at its default would make two goldens of one run differ in
+    their bytes, so it is never written: every golden made before 0.5.8
+    stays as it is, and a run differs from it only where its conditions do."""
+    found = bank_files.problems(a_golden(**conditions), "golden")
+    assert any(expect in p for p in found), found
+
+
+def test_another_engine_may_name_no_threshold():
+    """An engine given no threshold runs at its own default, as pocketsphinx
+    never does in a replay; its golden says so with a null."""
+    golden = a_golden(**{**OFF_DEFAULT["engine"], "threshold": None})
+    assert bank_files.problems(golden, "golden") == []
+
+
 # --------------------------------------------------------- finding audio
 
 

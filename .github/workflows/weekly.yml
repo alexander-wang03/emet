@@ -109,6 +109,14 @@ jobs:
   # never reach it; it graduates on 0.5.7-D9 (a)'s count instead, ten green
   # scheduled runs (RELEASE_PROCESS.md §11). Each release's plan records its
   # results under "The first CI run" in its §3.
+  #
+  # Its last two steps are the bank tools' pinned list, tools/bank/
+  # requirements.txt, installed with `pip install -r` into a venv of its
+  # own under the system temp folder and held to the licence gate's
+  # `--requirements` form, whatever the bank's steps did (0.5.8's L12).
+  # Dependabot moves that list monthly, and until 0.5.8 nothing but a
+  # laptop's tools venv installed it. The two stay advisory when the job
+  # graduates: the list is no part of the replay.
   bank-full:
     name: bank-full (advisory)
     runs-on: ubuntu-latest

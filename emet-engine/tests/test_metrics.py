@@ -385,11 +385,12 @@ def example(**changes) -> TurnRecord:
 
 
 def test_the_record_keeps_the_contracts_fields_in_its_order():
-    """The field order is the events record's key order."""
+    """The field order is the events record's key order: 1.0's, then
+    `not_stated`, which 1.1 adds after them."""
     assert [f.name for f in fields(TurnRecord)] == [
         "turn", "outcome", "tail_ms", "final_ms", "reply_first_ms", "voice_first_ms",
         "input_tokens", "output_tokens", "stt_audio_s", "stt_host", "llm_chars", "llm_host",
-        "voice_chars", "voice_host", "sentences", "cleaned",
+        "voice_chars", "voice_host", "sentences", "cleaned", "not_stated",
     ]
 
 
@@ -634,6 +635,85 @@ def test_a_run_whose_stages_all_ran_on_the_body_says_nothing_left_it():
     s = stats()
     s.record_turn(example(stt_host=None, llm_host=None, voice_host=None))
     assert "  sent          nothing left the body" in footer(s)
+
+
+# ------------------------------------------- a plugin that names no address
+
+
+def test_a_stage_whose_plugin_names_no_address_is_not_stated_on_the_turn_line():
+    """0.5.7's L78, answered yes as D27: the boot line says `where it sends
+    is not stated` for another package's plugin that names no address, and
+    the turn line now says it too, where it said nothing left the body."""
+    record = example(stt_host=None, llm_host=None, not_stated=("llm",))
+    assert record.sent() == []
+    assert record.line().endswith(
+        "; 967 tokens in, 18 out; 2071 characters to the language model, where it sends is not stated"
+    )
+    assert "nothing left the body" not in record.line()
+
+
+def test_what_was_sent_comes_first_and_each_unstated_stage_after_it():
+    record = example(llm_host=None, voice_chars=78, not_stated=("voice", "llm"))
+    assert record.not_stated == ("llm", "voice"), "kept in STAGES order"
+    assert record.line().endswith(
+        "; sent 3.3 s of audio to api.deepgram.com; 2071 characters to the language model, where it sends "
+        "is not stated; 78 characters to the voice, where it sends is not stated"
+    )
+    audio = example(stt_host=None, llm_host="api.openai.com", not_stated=("stt",))
+    assert audio.line().endswith(
+        "; sent 2071 characters to api.openai.com; 3.3 s of audio to the transcriber, where it sends is not stated"
+    )
+
+
+def test_an_unstated_stage_handed_nothing_leaves_the_line_as_it_was():
+    """Nothing handed is nothing that could have left."""
+    record = example(stt_host=None, llm_host=None, llm_chars=0, not_stated=("llm",))
+    assert record.handed() == [] and record.line().endswith("; nothing left the body")
+
+
+def test_a_stage_with_a_host_is_never_unstated():
+    """`place_line` says `at HOST` for a stage with an address, so a stage
+    named in both is counted where it was sent."""
+    record = example(not_stated=("llm",))
+    assert record.handed() == [] and "not stated" not in record.line()
+
+
+def test_not_stated_takes_only_the_three_stages():
+    with pytest.raises(ValueError, match="unknown stage 'tts'"):
+        example(not_stated=("tts",))
+    record = example()
+    with pytest.raises(ValueError, match="unknown stage 'words'"):
+        record.not_stated = ("words",)
+    assert record.not_stated == ()
+
+
+def test_the_run_marks_each_turn_record_as_it_is_kept():
+    """The program sets the stages at boot (`cli.not_stated_stages`); every
+    record kept after that carries them, and a record kept before does not."""
+    s = stats()
+    s.record_turn(example(turn=1, llm_host=None))
+    s.not_stated = ("llm",)
+    s.record_turn(example(turn=2, llm_host=None))
+    assert [r.not_stated for r in s.turn_records] == [(), ("llm",)]
+
+
+def test_the_footer_says_what_unstated_stages_were_handed_on_a_second_sent_line():
+    s = stats()
+    s.not_stated = ("llm",)
+    s.record_turn(example(turn=1, llm_host=None))
+    s.record_turn(example(turn=2, llm_host=None, llm_chars=29))
+    rows = [row for row in footer(s) if row.startswith("  sent")]
+    assert rows == [
+        "  sent          6.6 s of audio to api.deepgram.com   (what the turns sent off the body)",
+        "  sent          2100 characters to the language model, where it sends is not stated",
+    ]
+    alone = stats()
+    alone.not_stated = ("stt", "llm")
+    alone.record_turn(example(stt_host=None, llm_host=None))
+    assert [row for row in footer(alone) if row.startswith("  sent")] == [
+        "  sent          3.3 s of audio to the transcriber, where it sends is not stated; "
+        "2071 characters to the language model, where it sends is not stated"
+    ], "no `nothing left the body` beside it"
 
 
 def test_the_cleaned_line_counts_the_sentences_cleaning_changed():

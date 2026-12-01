@@ -5,7 +5,7 @@ USB microphone and a USB speaker:
 
 | File | What it is | Who runs it |
 |---|---|---|
-| `run.py` | runs the suites, the checks, the voice bank's replays, the audit, the budgets, the speaker and microphone steps, the network cut and the soak on the body, over SSH from the laptop | the agent, or the maintainer by hand |
+| `run.py` | runs the suites, the checks, the voice bank's replays, the audit, the budgets, the speaker and microphone steps, the network cut and the soak on the body, over SSH from the laptop; prepares each sitting's code with `--sitting-prepare` | the agent, or the maintainer by hand |
 | `nightly.sh` | runs master's suites, checks and bank replays on the body each night, by cron | the body's cron, installed by the lead |
 | `netcut.sh` | drops port 443 for a fixed time with SSH up, installed root-owned as `/usr/local/sbin/emet-netcut` | `run.py --netcut`, through one sudo rule |
 | `sitting.md` | guides the release sitting, about 15 minutes and ten turns of `emet-talk` judged against a printed sheet | the maintainer, once a release, at the robot |
@@ -21,9 +21,13 @@ USB microphone and a USB speaker:
   (`.venv/`), the audit's venv (`audit-venv/`), its bare clone
   (`repo.git/`), its lock, its temporary files and pip cache (`tmp/`,
   `cache/`), one folder of outputs per run (`runs/`), the nightly's script
-  and reports (`bin/`, `nightly/`) and the pointer to the last soak
-  (`soak.current`). Nothing else on the body is written, and the
-  maintainer's checkout is never touched.
+  and reports (`bin/`, `nightly/`), the pointer to the last soak
+  (`soak.current`) and the bank sitting's tree with its record
+  (`sitting/emet/`, `sitting/source.json`). Nothing else on the body is
+  written, with one exception: `--sitting-prepare release` checks a pushed
+  commit out in the maintainer's checkout, `~/Documents/emet`, and
+  reinstalls his venv there, which CLAUDE.md allows before a sitting (a
+  sitting's preparation, below).
 - **The install line** is RELEASE_PROCESS.md §3's with the provider extras
   the maintainer's venv on the body holds:
   `emet-providers[dev,deepgram,anthropic,openai,piper]`, so that the
@@ -31,6 +35,10 @@ USB microphone and a USB speaker:
   vendor tests, where it skipped 9 in 0.5.5. No vendor is reached all the
   same: every program the runner starts gets `--keys` naming an empty file
   it made, and every command on the body unsets each `EMET_` variable first.
+  It holds `emet-hal[dev,audio,wake,sherpa]` since 0.5.8, so the opt-in
+  sherpa-onnx wake has its library in the runner's venv and in the one
+  `--sitting-prepare release` reinstalls. The line is part of the install's
+  key, so a changed line installs again on the next run.
 - **pip comes first.** Before the install line the runner upgrades its
   venv's pip to `RUNNER_PIP` in `run.py`, `pip==26.2`: the venv's pip 25.1.1
   had six advisories of its own, which pip-audit gives 26.2 as the fix for
@@ -38,6 +46,13 @@ USB microphone and a USB speaker:
   so a new pin installs again, and the step's `details.pip` is the version
   the venv then has. `nightly.sh` holds the same pin and hashes the same
   key, so neither reinstalls after the other on one tree.
+- **pip by its hashes.** The runner writes the pin with the sha256 of each
+  of pip 26.2's two files on PyPI, `RUNNER_PIP_HASHES` (the wheel and the
+  sdist, read from PyPI's JSON and checked against the downloaded files,
+  verified 2026-12-01), to `pip-pin.txt` in the run's folder, and upgrades
+  with `pip install --require-hashes --upgrade -r` that file: a file PyPI
+  serves with other bytes is refused. The hashes are outside the install's
+  key, which stays the version alone.
 - **Piper is GPL-3.0.** It is installed on the body through the `piper`
   extra, as an owner would install it, and imported from there; Emet never
   bundles it (`CITATIONS.md`). The budget's first chunk on the local path
@@ -57,6 +72,8 @@ python tools/body/run.py --release 0.5.6 --commit 1a2b3c4 --soak 60 --repeat 5
 python tools/body/run.py --release 0.5.6 --soak-collect
 python tools/body/run.py --release 0.5.6 --nightly-report
 python tools/body/run.py --release 0.5.6 --budget-table
+python tools/body/run.py --release 0.5.8 --sitting-prepare bank --commit sixth-list-bank-v1
+python tools/body/run.py --release 0.5.8 --sitting-prepare release --commit sixth-list-bank-v1
 ```
 
 - `--tree` sends the laptop's working tree, the files
@@ -87,6 +104,10 @@ python tools/body/run.py --release 0.5.6 --budget-table
   budget's recordings on the body, `--soak-wavs` the folder the soak loops.
 - `--soak-collect`, `--nightly-report` and `--budget-table [RUN_JSON]` are
   modes of their own, in place of `--tree`, `--commit` or `--collect-only`.
+- `--sitting-prepare bank|release`, with `--commit REF`, runs no step: it
+  puts the commit where a sitting runs it (a sitting's preparation, below).
+  It takes none of `--steps`, `--window`, `--soak`, `--netcut`, `--fetch`
+  and `--allow-night`.
 - The output goes to `releases/vX.Y.Z/body/<date>/` beside the repository
   (`--out` names another place): each step's text, the typescripts, the
   output of `body_log_check.py` on each, `run.json` and `report.txt`.
@@ -431,6 +452,8 @@ cron, never erases a run.
 
 - A windowed `--steps speaker,live` after a night runs on master, the tree
   the nightly left; `source.kind` is then `nightly`. Sync first.
+- The bank sitting's tree, `~/emet-ci/sitting/`, is never the nightly's to
+  swap; the nightly gives way while a sitting's `record.py` runs.
 - Until 0.5.6 merges, master's bank step fails on the Pi's bank (ledger
   L4), so each nightly reports `failed` until then.
 - `run.py --release X.Y.Z --nightly-report` lists the reports, prints the
@@ -528,9 +551,67 @@ maintainer's or one fetched with `--fetch`.
 `--events` is never one of the flags the table reads: a run with
 `--stats --events` counts as a run with `--stats`.
 
+## A sitting's preparation
+
+The maintainer, 2026-11-28: "Only make me do exactly what requires a human
+to do." `--sitting-prepare` puts a pushed commit where a sitting runs it, so
+the reply that hands over a sitting holds only the steps at the robot.
+Each takes the preflight and the lock first, so it gives way to a sitting
+already running (the bank's `record.py` is a program that means the robot
+is in use) and to the nightly, and it fetches the commit as `--commit`
+does: anonymously, into the runner's bare clone, and only when a branch or
+tag of the public repository holds it.
+
+```sh
+python tools/body/run.py --release 0.5.8 --sitting-prepare bank --commit sixth-list-bank-v1
+python tools/body/run.py --release 0.5.8 --sitting-prepare release --commit sixth-list-bank-v1
+```
+
+- **bank** unpacks the commit into `~/emet-ci/sitting/emet`, checked by
+  the same digest as the runner's own tree, and writes its record beside it
+  in `~/emet-ci/sitting/source.json`: `kind` (`sitting tree`), `sitting`,
+  `release`, `ref`, `head`, `subject`, `upstream`, `digest` and `prepared`.
+  `nightly.sh` swaps only `~/emet-ci/emet`, so a bank sitting run after
+  the 03:17 nightly still runs this commit. Then each plan in the tree's
+  `tools/bank/plans/` is read by `record.py --check` with the body's
+  `python3`, as `sit.py`'s prompter runs `record.py`; `--check` records
+  nothing and opens no device. A plan it refuses leaves the sitting not
+  ready, exit 1. The report ends with the value for `sit.py`, quoted so the
+  laptop's shell leaves the tilde to the Pi:
+  `python tools/bank/sit.py --tree '~/emet-ci/sitting/emet' tools/bank/plans/v1-sitting-2.json`.
+- **release** checks the commit out in the maintainer's checkout,
+  `~/Documents/emet`, its objects fetched from the runner's clone. A branch
+  is checked out as itself, created at the commit or moved forward to it,
+  and set to follow `origin`'s; a tag or a commit is checked out detached.
+  It refuses, exit 2, and changes none of his work when a tracked file has
+  a change, when his local branch of that name holds a commit the pushed
+  one does not, or when his checkout is detached at a commit no branch or
+  tag holds, which the refusal names; git refuses to overwrite an untracked
+  file, an ignored one included, since the checkout passes
+  `--no-overwrite-ignore`. A refusal after the fetch may have moved his
+  `origin/` copy of the pushed branch, which holds none of his work. Then it
+  reinstalls his venv, `~/Documents/emet/.venv`, every time, since an
+  editable install takes up a new entry point only when installed again: pip
+  first from its hashed pin, then the runner's install line. The venv's
+  metadata must name the versions the checkout's four `pyproject.toml`
+  files declare. Last, `emet validate --verify-drivers` on
+  `emet-sdk/examples/pi-speakerphone.yaml` and
+  `emet-sdk/examples/emet-soul.yaml`, the pair `sitting.md`'s turns run,
+  and `emet-talk` must be in the venv; either failing leaves the sitting
+  not ready, exit 1.
+- **The record** is `prepare.json`, format `emet-sitting-prepare/1`, with
+  `report.txt`, in `releases/vX.Y.Z/sitting-prepare/<date>/` (`--out`
+  names another place): `started`, `ended`, `host`, `release`, `sitting`,
+  `ref`, `where`, `preflight`, `source`, `steps` and `verdict`. It is never
+  written under `body/`, where the merge gate reads each `run.json` as a
+  body run.
+
 ## The release sitting
 
-`sitting.md` is the sheet the maintainer reads at the robot. Turns 1 and 2
+`sitting.md` is the sheet the maintainer reads at the robot. Before it, the
+agent runs `--sitting-prepare release` with the release's branch, so the
+sheet starts with the laptop's `ssh emet-pi` and holds no git or pip
+command. Turns 1 and 2
 run with no flags; turns 3 to 10 run with `--stats --events
 ~/sitting-X.Y.Z.events.jsonl`. Its Wait column is a rating from 1 to 5,
 with the anchors "1, I would stop talking to it; 3, acceptable; 5, as quick

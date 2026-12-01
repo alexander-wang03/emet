@@ -114,9 +114,9 @@ Each provider's boot line says where its stage runs, which key it read and
 which installed package offered it:
 
 ```
-  stt      deepgram (streaming), model nova-3, at api.deepgram.com, key EMET_DEEPGRAM_KEY, from emet-providers 0.5.7
-  llm      openai, model gpt-5.6-terra, at api.openai.com, key EMET_OPENAI_KEY, from emet-providers 0.5.7
-  voice    piper, model en_US-ljspeech-medium (22050 Hz), on this body, from emet-providers 0.5.7
+  stt      deepgram (streaming), model nova-3, at api.deepgram.com, key EMET_DEEPGRAM_KEY, from emet-providers X.Y.Z
+  llm      openai, model gpt-5.6-terra, at api.openai.com, key EMET_OPENAI_KEY, from emet-providers X.Y.Z
+  voice    piper, model en_US-ljspeech-medium (22050 Hz), on this body, from emet-providers X.Y.Z
 ```
 
 `at` names the host and port the provider sends to, never a user name or a
@@ -301,6 +301,23 @@ average either (Windows) there is no board line; a reader that exists and
 fails prints `unknown`. Nothing is read per frame. The method is the Reachy
 LiteRT sample's, cited in `CITATIONS.md`.
 
+A run on a sound card also reads the capture controls of every card that
+has one, before the session starts and again at the footer, and prints them
+after the `board` lines in the words the voice bank's manifests use for
+`capture_level`:
+
+```
+  capture       card 3 (Device): Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]
+```
+
+A control that changed during the run prints two lines, `at start:` and
+`at end:`. The reading is `amixer -c N scontents`, which opens no audio
+stream. A card `amixer` gives no reading for prints `unknown, amixer gave no
+reading`, and one whose only capture control is an enumeration, an input
+source, prints `amixer printed no level or switch value`. A replay prints
+no capture line, since no card of this machine captured its audio, and
+neither does a machine without `amixer`.
+
 Under `--stats` each turn ends with its own line, the wait a person had and
 what the turn sent off the body:
 
@@ -313,7 +330,12 @@ the answer, and its first term is the quiet the endpointer waited for, in
 whole frames: the soul's patience, or twice it on an extended turn whose
 extension ran out in silence. `emet-talk` prints the same line in parentheses. The footer
 adds `turn gap`, `tokens`, `sent` and `cleaned` after `voice done`, summed
-over the run; none of them starts with `name cut`.
+over the run; none of them starts with `name cut`. A stage run by another
+package's plugin that names no address, whose boot line says `where it
+sends is not stated`, is named the same way on the turn line and on a
+second `sent` line of the footer, `2071 characters to the language model,
+where it sends is not stated`, and a turn or a footer that handed such a
+stage something never reads `nothing left the body`.
 
 At a terminal, `--stats` also keeps one line under the header up to date,
 what the ears hear now:
@@ -332,6 +354,8 @@ JSON, one record a line: a header naming the four packages and the
 platform, a record beside each line under a wake and each turn's line, and
 the footer's numbers. It holds numbers and verdicts only, never a word
 anybody said, and it changes no line on the console. The format is
-`emet-events` 1.0, described by `emet_engine/schemas/events-1.schema.json`;
+`emet-events` 1.1, described by `emet_engine/schemas/events-1.schema.json`;
 a reader refuses another major version and ignores keys it does not know.
+1.1 adds three keys after 1.0's and removes none: a turn's `not_stated`, the
+footer's `not_stated` and the footer's `capture`.
 Without `--stats` the flag is refused with exit 2.

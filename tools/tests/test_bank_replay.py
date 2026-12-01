@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -432,13 +433,13 @@ def test_the_child_guards_then_preflights_then_runs_with_the_empty_keys_file(tmp
 
     calls: list = []
     monkeypatch.setattr(replay, "install_guards", lambda refused: calls.append("guards"))
-    monkeypatch.setattr(replay, "preflight", lambda m, s: calls.append(("preflight", str(m), str(s))) or [])
+    monkeypatch.setattr(replay, "preflight", lambda m, s, engine: calls.append(("preflight", str(m), str(s), engine)) or [])
     monkeypatch.setattr(emet_engine.cli, "main", lambda argv: calls.append(("main", argv)) or 0)
     path = child_config(tmp_path)
     assert replay.run_child(path) == 0
     t = str(tmp_path)
     assert calls[0] == "guards"
-    assert calls[1] == ("preflight", f"{t}{replay.os.sep}manifest", f"{t}{replay.os.sep}soul")
+    assert calls[1] == ("preflight", f"{t}{replay.os.sep}manifest", f"{t}{replay.os.sep}soul", "pocketsphinx")
     assert calls[2][1] == [str(tmp_path / "manifest"), str(tmp_path / "soul"), "--replay", str(tmp_path / "wav"),
                            "--transcribe", "--stats", "--keys", str(tmp_path / "keys"), "--state", str(tmp_path / "state")]
     assert json.loads((tmp_path / "result").read_text(encoding="utf-8"))["exit"] == 0
@@ -448,7 +449,7 @@ def test_the_child_never_runs_when_the_preflight_refuses(tmp_path, monkeypatch):
     import emet_engine.cli
 
     monkeypatch.setattr(replay, "install_guards", lambda refused: None)
-    monkeypatch.setattr(replay, "preflight", lambda m, s: ["the transcriber is 'deepgram', not mock"])
+    monkeypatch.setattr(replay, "preflight", lambda m, s, engine: ["the transcriber is 'deepgram', not mock"])
     monkeypatch.setattr(emet_engine.cli, "main", lambda argv: pytest.fail("ran past a refused preflight"))
     replay.run_child(child_config(tmp_path))
     result = json.loads((tmp_path / "result").read_text(encoding="utf-8"))
@@ -466,6 +467,8 @@ def test_preflight_refuses_a_real_sink_and_a_real_transcriber(tmp_path):
     body.write_text(replay.body_yaml(None, "1e-15", tmp_path / "turns", None, None).replace(
         "provider: mock", "provider: deepgram"), encoding="utf-8")
     assert replay.preflight(body, soul) == ["the transcriber is 'deepgram', not mock"]
+    body.write_text(replay.body_yaml(None, "1e-15", tmp_path / "turns", None, None), encoding="utf-8")
+    assert replay.preflight(body, soul, "sherpa-onnx") == ["the wake engine is 'pocketsphinx', not sherpa-onnx"]
 
 
 # --------------------------------------------------------- whole replays
@@ -821,8 +824,9 @@ def test_a_miss_on_a_turn_from_before_the_opt_out_key_is_counted_on_its_line_wit
 
     assert recording_line().endswith(
         "cassette 0 hit and 4 miss; the cassette's turns for 2 of them predate the opt-out key, "
-        "recorded from 2026-10-01 to 2026-10-05, and answer no request that carries it")
-    assert recording_line("--cassette-request", json.dumps(BEFORE_OPT_OUT)).endswith("cassette 0 hit and 4 miss")
+        "recorded from 2026-10-01 to 2026-10-05, and answer no request that carries it; capture not recorded")
+    assert recording_line("--cassette-request", json.dumps(BEFORE_OPT_OUT)).endswith(
+        "cassette 0 hit and 4 miss; capture not recorded")
 
 
 def test_bank_v0s_cassettes_answer_no_request_the_plugin_makes_now(real_bank):
@@ -876,3 +880,453 @@ def test_a_bank_recording_still_matches_this_platforms_golden(real_bank, capsys)
         pytest.skip(f"no golden for {replay.platform_name()}")
     args = [str(real_bank), "--only", "two-plus-two-0.5.2"] + [a for d in real_bank_search() for a in ("--search", str(d))]
     assert replay.main(args) == 0, capsys.readouterr().out
+
+
+# ------------------------------------------- another engine, another phase
+
+
+def test_bank_v0s_goldens_are_what_a_default_run_writes_byte_for_byte():
+    """Contract 0.5.8 section 2: the new conditions are written only off
+    their defaults, so every golden in the tree (bank v0's on both
+    platforms, the generated bank's) holds exactly the conditions a default
+    run computes, in the bytes it writes, where a default run looks.
+
+    The bytes are git's: CRLF is read as LF, since `.gitattributes` stores
+    text with LF, and a checkout made before it was written can still hold
+    CRLF on disk (26 goldens on the laptop, 2026-12-01)."""
+    paths = sorted(replay.GOLDEN.glob("*/*.json")) + sorted(replay.GENERATED_GOLDEN.glob("*/*.json"))
+    assert len(paths) >= 26
+    defaults = bank_files.GOLDEN_DEFAULTS
+    for path in paths:
+        doc = bank_files.read(path, "golden")
+        want = replay.run_conditions(engine=defaults["engine"], version=defaults["engine_version"],
+                                     start_mean=doc["conditions"]["start_mean"], threshold=replay.THRESHOLD,
+                                     params={}, model_hash=None, phase_ms=0)
+        assert doc["conditions"] == want, path
+        assert list(doc["conditions"]) == ["threshold", "start_mean", "cmninit", "flags"], path
+        assert path.read_bytes().replace(b"\r\n", b"\n") == bank_files.dump(doc).encode("utf-8"), path
+        assert replay.golden_dir(path.parent.parent, want) == path.parent.parent
+
+
+@pytest.mark.parametrize("change, key", [
+    ({"engine": "sherpa-onnx", "version": "2.0.3", "start_mean": "default", "threshold": None}, "engine"),
+    ({"version": "5.2.0"}, "engine_version"),
+    ({"model_hash": "a" * 64}, "model_sha256"),
+    ({"params": {"num_threads": "1", "boost": "2.0"}}, "engine_params"),
+    ({"phase_ms": 40}, "phase_ms"),
+])
+def test_a_condition_off_its_default_is_written_and_kept(change, key):
+    defaults = bank_files.GOLDEN_DEFAULTS
+    given = {"engine": defaults["engine"], "version": defaults["engine_version"], "start_mean": "carried",
+             "threshold": replay.THRESHOLD, "params": {}, "model_hash": None, "phase_ms": 0, **change}
+    made = replay.run_conditions(**given)
+    assert key in made
+    assert list(made)[:4] == ["threshold", "start_mean", "cmninit", "flags"]
+    assert bank_files.problems({"format": "emet-golden/1", "recording": "t-0.1", "sha256": "1" * 64,
+                                "platform": "win32-amd64", "conditions": made,
+                                "footer": {"frames": 1, "wakes": 0, "turns": 0, "name_cut": None},
+                                "wakes": []}, "golden") == []
+    if key == "engine_params":
+        assert list(made[key]) == ["boost", "num_threads"], "sorted, so one run writes one order"
+
+
+def test_each_engine_and_phase_has_a_golden_folder_of_its_own(tmp_path):
+    """A run under other conditions never writes over bank v0's goldens:
+    another engine's go in a folder of its name, a phase's in its own."""
+    base, c = tmp_path / "golden", conditions()
+    assert replay.golden_dir(base, c) == base
+    assert replay.golden_dir(base, {**c, "engine_version": "5.2.0"}) == base, "a version is refused, never filed apart"
+    assert replay.golden_dir(base, {**c, "engine": "sherpa-onnx"}) == base / "sherpa-onnx"
+    assert replay.golden_dir(base, {**c, "phase_ms": 40}) == base / "phase-40ms"
+    assert replay.golden_dir(base, {**c, "engine": "sherpa-onnx", "phase_ms": 3.3125}) == (
+        base / "sherpa-onnx" / "phase-3.3125ms")
+
+
+@pytest.fixture
+def rediscover():
+    """`PluginRegistry.discover()` reads the entry points once a process, so
+    a test that installs a distribution asks again, and leaves no registry
+    holding it behind."""
+    from emet_sdk.discovery import PluginRegistry
+
+    PluginRegistry.discover.cache_clear()
+    yield
+    PluginRegistry.discover.cache_clear()
+
+
+def fake_distribution(site: Path, name: str, version: str, wake: dict[str, str] | None = None,
+                      requires: tuple[str, ...] = ()) -> None:
+    """A distribution's metadata in `site`, as pip leaves it, with its wake entry points."""
+    info = site / f"{name.replace('-', '_')}-{version}.dist-info"
+    info.mkdir(parents=True)
+    meta = ["Metadata-Version: 2.1", f"Name: {name}", f"Version: {version}", *(f"Requires-Dist: {r}" for r in requires)]
+    (info / "METADATA").write_text("\n".join(meta) + "\n", encoding="utf-8")
+    if wake:
+        (info / "entry_points.txt").write_text(
+            "[emet.wake]\n" + "".join(f"{k} = {v}\n" for k, v in wake.items()), encoding="utf-8")
+
+
+def test_an_engines_version_is_its_librarys_else_its_plugins(tmp_path, monkeypatch, rediscover):
+    """pocketsphinx's is pocketsphinx's own, as sherpa-onnx's will be: the
+    library its plugin's distribution requires under the engine's name. An
+    engine with no such library installed, such as a scratch composite, is
+    known by its plugin's distribution and version."""
+    from importlib import metadata
+
+    site = tmp_path / "site"
+    fake_distribution(site, "emet-fake-host", "1.0", wake={"fake-lib": "nowhere:A", "fake-own": "nowhere:B",
+                                                           "fake-gone": "nowhere:C"},
+                      requires=("emet-sdk>=0.5", 'fake_lib>=4; extra == "fake"', "fake-gone>=1"))
+    fake_distribution(site, "fake-lib", "4.5.6")
+    monkeypatch.syspath_prepend(str(site))
+    from emet_sdk.discovery import PluginRegistry
+
+    PluginRegistry.discover.cache_clear()
+    assert replay.engine_version("fake-lib") == "4.5.6"
+    assert replay.engine_version("fake-own") == "emet-fake-host 1.0"
+    assert replay.engine_version("fake-gone") == "emet-fake-host 1.0"
+    try:
+        installed = metadata.version("pocketsphinx")
+    except metadata.PackageNotFoundError:
+        assert replay.engine_version("pocketsphinx").startswith("emet-hal ")
+    else:
+        assert replay.engine_version("pocketsphinx") == installed
+
+
+def test_a_model_is_known_by_its_sha256_as_a_file_or_a_folder(tmp_path):
+    """Its path stays out of the golden, since it differs between machines."""
+    weights = tmp_path / "m.onnx"
+    weights.write_bytes(b"weights")
+    assert replay.model_sha256(weights) == hashlib.sha256(b"weights").hexdigest()
+    folder = tmp_path / "kws"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "tokens.txt").write_bytes(b"a")
+    (folder / "sub" / "e.onnx").write_bytes(b"e")
+    listing = hashlib.sha256(b"e").hexdigest() + "  sub/e.onnx\n" + hashlib.sha256(b"a").hexdigest() + "  tokens.txt\n"
+    assert replay.model_sha256(folder) == hashlib.sha256(listing.encode("utf-8")).hexdigest()
+    (folder / "tokens.txt").write_bytes(b"b")
+    assert replay.model_sha256(folder) != hashlib.sha256(listing.encode("utf-8")).hexdigest()
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(ValueError, match="holds no file"):
+        replay.model_sha256(tmp_path / "empty")
+
+
+def test_another_engines_body_carries_its_params_typed_and_no_start_mean(tmp_path):
+    from emet_sdk.validate import load_yaml
+
+    path = tmp_path / "body.yaml"
+    model = str(tmp_path / "a kws model")
+    params = {"boost": "2.0", "num_threads": "1", "keywords": "▁HE Y ▁E M E T @hey_emet", "on": "true",
+              "model": model, "words": '["a", "b"]', "odd": "NaN"}
+    path.write_text(replay.body_yaml(None, "0.25", tmp_path / "turns", None, None, engine="sherpa-onnx",
+                                     params=params), encoding="utf-8")
+    assert load_yaml(path)["audio"]["wake"] == {"engine": "sherpa-onnx", "params": {
+        "threshold": 0.25, "boost": 2.0, "num_threads": 1, "keywords": "▁HE Y ▁E M E T @hey_emet",
+        "on": True, "model": model, "words": ["a", "b"], "odd": "NaN"}}
+    path.write_text(replay.body_yaml(None, None, tmp_path / "turns", None, None, engine="fake-wake"), encoding="utf-8")
+    assert load_yaml(path)["audio"]["wake"] == {"engine": "fake-wake", "params": {}}
+    # YAML reads 1e-20 as text: a float is written with a point and a signed exponent.
+    path.write_text(replay.body_yaml(None, "1e-20", tmp_path / "t", None, None, params={"x": "1e+16"}),
+                    encoding="utf-8")
+    assert load_yaml(path)["audio"]["wake"] == {"engine": "pocketsphinx", "params": {"threshold": 1e-20, "x": 1e16}}
+
+
+def test_a_phase_is_read_back_in_the_recordings_own_samples(run):
+    """A replay of the recording less its first 40 ms: each wake's frame end,
+    and so its take, is counted from the recording's first sample, as the
+    slots are. Read as samples of the shortened file, wake 2 would land in
+    the take before."""
+    doc, pcm, console, _ = run
+    doc["takes"][0]["slot"]["end"] = doc["takes"][1]["slot"]["start"] = 31000
+    shifted = pcm[2 * 640:]
+    turns = [turn_record(1, engine_turn(shifted, 10, 170, 0, 5)), turn_record(2, engine_turn(shifted, 24, 190, 130, 4))]
+    record = replay.read_run(doc, shifted, console, turns, offset=640)
+    assert [(w["wake_end_sample"], w["take"]) for w in record["wakes"]] == [
+        (12800 + 640, "t-0.1/01"), (30720 + 640, "t-0.1/02")]
+    assert [t["end_sample"] for t in record["turns"]] == [15 * FS + 640, 28 * FS + 640]
+    assert replay.read_run(doc, shifted, console, turns)["wakes"][1]["take"] == "t-0.1/01"
+
+
+def test_each_turns_end_and_reason_reach_the_report_and_never_the_golden(run):
+    """Handed over by stream A3 for `explain.py`, which classes each turn end
+    against the last word. The reasons are read from the lines
+    `cli._print_heard` prints, as worded on 2026-12-01."""
+    doc, pcm, console, turns = run
+    console = console.replace("    then 1.0s of speech, ended on silence", "    then nothing. probably a false wake.")
+    record = replay.read_run(doc, pcm, console, turns)
+    # Wake 1's frame ends at frame 10 and its turn reads 5 frames on; wake 2's at frame 30, 4 frames on.
+    assert record["turns"] == [{"n": 1, "end_sample": 15 * FS, "reason": "silence"},
+                               {"n": 2, "end_sample": 34 * FS, "reason": "no_speech"}]
+    golden = golden_of(record, doc)
+    assert "turns" not in golden and all("end_sample" not in w and "reason" not in w for w in golden["wakes"])
+    ended = console.replace("    then nothing. probably a false wake.",
+                            "    the recording ended before anything followed.")
+    assert replay.read_run(doc, pcm, ended, turns)["turns"][1]["reason"] == "source_ended"
+
+
+def test_the_header_must_name_the_engine_the_run_asked_for(run):
+    doc, pcm, console, turns = run
+    with pytest.raises(replay.RunProblem, match="the header's wake engine is 'pocketsphinx', not sherpa-onnx"):
+        replay.read_run(doc, pcm, console, turns, engine="sherpa-onnx")
+    named = console.replace("  engine   pocketsphinx", "  engine   sherpa-onnx 2.0.3")
+    assert replay.read_run(doc, pcm, named, turns, engine="sherpa-onnx")["footer"]["wakes"] == 2
+    with pytest.raises(replay.RunProblem, match="the header's wake engine is None, not pocketsphinx"):
+        replay.read_run(doc, pcm, console.replace("  engine   pocketsphinx\n", ""), turns)
+
+
+LEVEL = "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]"
+
+
+def test_each_recordings_line_ends_with_its_capture_state(tmp_path, monkeypatch, capsys):
+    """AF1: a reader of the lines sees the gain each recording was made
+    under, and no golden holds it."""
+    monkeypatch.setattr(replay, "replay_one", quiet_replay)
+    root = sittings_bank(tmp_path, {"old-1": None, "old-2": None, "v1s1-01": V1})
+    doc = bank_files.read(root / "manifests" / "old-2.json", "manifest")
+    bank_files.write(root / "manifests" / "old-2.json", {**doc, "capture_level": LEVEL}, "manifest")
+    golden = tmp_path / "golden"
+
+    def lines(*args: str) -> dict[str, str]:
+        replay.main([str(root), "--golden", str(golden), "--platform", "linux-test", *args])
+        return {line.split(": ")[0]: line for line in capsys.readouterr().out.splitlines() if ": " in line}
+
+    wrote = lines("--update", "--only", "old-1", "--only", "old-2")
+    assert wrote["old-1"].endswith("; capture not recorded") and wrote["old-2"].endswith(f"; capture {LEVEL}")
+    assert "capture" not in (golden / "linux-test" / "old-2.json").read_text(encoding="utf-8")
+    same = lines()
+    assert "same as the golden" in same["old-2"] and same["old-2"].endswith(f"; capture {LEVEL}")
+    assert "UNRELEASED" in same["v1s1-01"] and same["v1s1-01"].endswith("; capture not recorded")
+    moved = bank_files.read(golden / "linux-test" / "old-2.json", "golden")
+    moved["footer"]["frames"] = 11
+    bank_files.write(golden / "linux-test" / "old-2.json", moved, "golden")
+    (golden / "linux-test" / "old-1.json").unlink()
+    changed = lines()
+    assert "CHANGED" in changed["old-2"] and changed["old-2"].endswith(f"; capture {LEVEL}")
+    assert "NO GOLDEN" in changed["old-1"] and changed["old-1"].endswith("; capture not recorded")
+
+
+def test_a_phase_of_pocketsphinx_is_named_in_the_conditions_the_report_and_the_total(sittings, tmp_path, capsys):
+    report = tmp_path / "report.json"
+    assert sittings("--update", "--only", "old-1", "--phase-ms", "40") == 0
+    assert (tmp_path / "golden" / "phase-40ms" / "linux-test" / "old-1.json").is_file()
+    assert not (tmp_path / "golden" / "linux-test").exists(), "a phase never writes among phase 0's goldens"
+    capsys.readouterr()
+    assert sittings("--only", "old-1", "--phase-ms", "40", "--report", str(report)) == 0
+    assert capsys.readouterr().out.splitlines()[-1].startswith(
+        "total: 1 replayed on linux-test from the carried mean at a phase of 40 ms, 1 held to a golden")
+    said = json.loads(report.read_text(encoding="utf-8"))
+    assert (said["engine"], said["phase_ms"], said["conditions"]["phase_ms"]) == ("pocketsphinx", 40, 40)
+
+
+def test_a_new_pocketsphinx_refuses_the_compare_instead_of_differing_quietly(sittings, monkeypatch, capsys):
+    """WK1's goldens keyed by version: pocketsphinx 5.1.1 is the default and
+    is never written, and any other version is a condition of its own."""
+    monkeypatch.setattr(replay, "engine_version", lambda name: "5.1.1")
+    assert sittings("--update", "--only", "old-1") == 0
+    monkeypatch.setattr(replay, "engine_version", lambda name: "5.2.0")
+    capsys.readouterr()
+    assert sittings("--only", "old-1") == 1
+    out = capsys.readouterr().out
+    assert "old-1: PROBLEM the golden was made under" in out and "'engine_version': '5.2.0'" in out
+
+
+@pytest.mark.parametrize("other, differs", [
+    (["--engine-param", "threshold=1e-20"], 'old-1: threshold "1e-15" -> "1e-20"'),
+    (["--start-mean", "default"],
+     f'old-1: start_mean "carried" -> "default", cmninit {json.dumps(replay.MEANS["carried"])} -> None'),
+])
+def test_update_never_writes_into_a_folder_made_under_other_conditions(sittings, tmp_path, capsys, other, differs):
+    """A study at another threshold or start mean with --update wrote over
+    bank v0's goldens, with no `changed:` line (review G1-code-3). It writes
+    nothing there, for a recording with a golden or without one, until
+    --replace-conditions names the overwrite."""
+    golden = tmp_path / "golden" / "linux-test"
+    assert sittings("--update", "--only", "old-1") == 0
+    held = (golden / "old-1.json").read_bytes()
+    capsys.readouterr()
+    for only in ("old-1", "old-2"):
+        assert sittings("--update", "--only", only, *other) == 2
+        err = capsys.readouterr().err
+        assert "holds 1 golden(s) made under other conditions, so --update writes nothing" in err
+        assert f"  {differs}\n" in err
+    assert (golden / "old-1.json").read_bytes() == held
+    assert sorted(p.name for p in golden.iterdir()) == ["old-1.json"]
+    assert sittings("--update", "--only", "old-1", *other, "--replace-conditions") == 0
+    assert f"  changed: {differs.replace(':', ' conditions:', 1)}" in capsys.readouterr().out
+    assert (golden / "old-1.json").read_bytes() != held
+
+
+@pytest.mark.parametrize("args, expect", [
+    (["--engine-param", "lag_frames"], "--engine-param 'lag_frames' is not KEY=VALUE"),
+    (["--engine-param", "a=1", "--engine-param", "a=2"], "--engine-param a is given twice"),
+    (["--engine-param", "cmninit=40,3,-1"], "pocketsphinx's cmninit is the start mean: give --start-mean"),
+    (["--engine", "fake-wake", "--start-mean", "carried"], "a start mean is pocketsphinx's cmninit"),
+    (["--engine-param", "model=no-such-model"], "model 'no-such-model' names no file or folder"),
+    (["--phase-ms", "-40"], "is not a number of milliseconds, 0 or more"),
+])
+def test_options_a_golden_cannot_keep_are_refused_before_any_replay(fake_engine, tmp_path, capsys, args, expect):
+    with pytest.raises(SystemExit) as stop:
+        replay.main([str(tiny_bank(tmp_path)), "--golden", str(tmp_path / "g"), *args])
+    assert stop.value.code == 2
+    assert expect in capsys.readouterr().err
+
+
+def test_an_engine_no_plugin_provides_is_refused_before_any_replay(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(replay, "replay_one", lambda *a, **k: pytest.fail("replayed"))
+    assert replay.main([str(tiny_bank(tmp_path)), "--golden", str(tmp_path / "g"), "--engine", "no-such-engine"]) == 2
+    err = capsys.readouterr().err
+    assert "replay: no wake plugin provides 'no-such-engine'; installed: " in err and "pocketsphinx" in err
+
+
+FAKE_ENGINE = '''\
+"""A wake engine registered for tools/tests: emet_hal's mock under a name of its own."""
+
+from pathlib import Path
+
+from emet_hal.mock import MockWake
+
+
+class FakeWake(MockWake):
+    engine = "fake-wake"
+
+
+class ModelWake(MockWake):
+    """Starts only from a `model` folder holding marker.txt, as a real engine needs its model's files."""
+
+    engine = "fake-model-wake"
+
+    async def start(self) -> None:
+        model = self.params.get("model")
+        if model and (Path(str(model)) / "marker.txt").is_file():
+            await super().start()
+'''
+
+
+@pytest.fixture
+def fake_engine(tmp_path, monkeypatch, rediscover):
+    """`fake-wake`, registered by a distribution of its own, emet-fake-wake
+    0.1.2, in a folder on this process's path and the replay's. It is
+    emet_hal's mock: it fires `lag_frames` frames after the frame that holds
+    the phrase's bytes, and reports those frames as its lag. The same class
+    is registered as `Fake_Wake` too, a name no golden folder may take, and
+    `fake-model-wake` is the mock that starts only from a model folder."""
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "fake_wake_a2.py").write_text(FAKE_ENGINE, encoding="utf-8")
+    fake_distribution(site, "emet-fake-wake", "0.1.2", wake={"fake-wake": "fake_wake_a2:FakeWake",
+                                                             "Fake_Wake": "fake_wake_a2:FakeWake",
+                                                             "fake-model-wake": "fake_wake_a2:ModelWake"})
+    monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(site), os.environ.get("PYTHONPATH")])))
+    from emet_sdk.discovery import PluginRegistry
+
+    PluginRegistry.discover.cache_clear()
+    return site
+
+
+#: The bytes emet_hal's mock wake hears as the phrase.
+PHRASE = "hey emet".encode("utf-8")
+
+
+def marked_bank(tmp_path: Path, capture_level: str | None = None) -> Path:
+    """One 8 s recording, `m-0.1`, of two 4 s takes: 1.5 s of noise with the
+    phrase's bytes at the take's sample 5100, then 2.5 s of digital silence.
+    The bytes lie inside one 80 ms frame at phase 0 and at phase 40 ms."""
+    from conftest import write_wav
+
+    pcm = b""
+    for seed in (5, 6):
+        take = bytearray(noise(1.5, seed))
+        take[2 * 5100:2 * 5100 + len(PHRASE)] = PHRASE
+        pcm += bytes(take) + bytes(2 * int(2.5 * RATE))
+    wav = write_wav(tmp_path / "rec" / "m-0.1.wav", pcm)
+    doc = a_doc(pcm)
+    doc.update(id="m-0.1", path="../rec/m-0.1.wav", sha256=bank_files.sha256_file(wav), capture_level=capture_level,
+               takes=[{"id": f"m-0.1/0{i + 1}", "kind": "one_breath", "text": "hey emet, stop", "question": "stop",
+                       "first_sound": "s", "slot": {"start": i * 4 * RATE, "end": (i + 1) * 4 * RATE},
+                       "expect_wake": True, "retake_of": None, "exclude": None} for i in range(2)])
+    root = tmp_path / "bank"
+    bank_files.write(root / "manifests" / "m-0.1.json", doc, "manifest")
+    bank_files.write(root / "bank.json", {
+        "format": "emet-bank/1", "version": "2026-12-01", "files": ["manifests/m-0.1.json"],
+        "rooms": {"unrecorded": {"description": "no record names the room"}},
+        "speakers": {"s01": {"consent": "consent/s01.txt"}}}, "bank")
+    return root
+
+
+def test_another_engine_is_replayed_by_name_with_its_goldens_apart(fake_engine, tmp_path, capsys):
+    """The whole path with an engine nobody ships: emet-listen in its own
+    process loads it by name, its golden lies in its own folder with its
+    name, its plugin's version and its params, and a run with other params
+    is refused before it is compared."""
+    root, golden, report = marked_bank(tmp_path, LEVEL), tmp_path / "golden", tmp_path / "report.json"
+    args = [str(root), "--golden", str(golden), "--platform", "linux-test", "--engine", "fake-wake",
+            "--engine-param", "lag_frames=2"]
+    assert replay.main(args + ["--update"]) == 0, capsys.readouterr().out
+    capsys.readouterr()
+    written = bank_files.read(golden / "fake-wake" / "linux-test" / "m-0.1.json", "golden")
+    assert written["conditions"] == {
+        "threshold": None, "start_mean": "default", "cmninit": None, "flags": replay.FLAGS,
+        "engine": "fake-wake", "engine_version": "emet-fake-wake 0.1.2", "engine_params": {"lag_frames": "2"}}
+    assert [(w["take"], w["wake_end_sample"], w["lag_ms"]) for w in written["wakes"]] == [
+        ("m-0.1/01", 7680, 160), ("m-0.1/02", 71680, 160)]
+    assert [p.relative_to(golden).as_posix() for p in golden.rglob("*.json")] == ["fake-wake/linux-test/m-0.1.json"]
+    assert replay.main(args + ["--report", str(report)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("m-0.1: same as the golden, 2 wakes, 2 turns") and out[0].endswith(f"; capture {LEVEL}")
+    assert out[-1].startswith(
+        "total: 1 replayed on linux-test through the fake-wake engine (emet-fake-wake 0.1.2), 1 held to a golden")
+    said = json.loads(report.read_text(encoding="utf-8"))
+    assert (said["engine"], said["phase_ms"], said["conditions"]) == ("fake-wake", 0, written["conditions"])
+    assert said["recordings"]["m-0.1"]["capture_level"] == LEVEL
+    assert replay.main(args[:-1] + ["lag_frames=1"]) == 1
+    assert "m-0.1: PROBLEM the golden was made under" in capsys.readouterr().out
+    assert replay.main([*args[:6], "Fake_Wake"]) == 2
+    assert "cannot name a folder of goldens" in capsys.readouterr().err
+
+
+def test_a_model_param_reaches_the_engine_and_the_golden_keeps_its_hash(fake_engine, tmp_path, capsys):
+    """The golden keeps `--engine-param model=DIR` by its sha256 alone, so the
+    path must still reach the engine's body (review G1-tests-2).
+    `fake-model-wake` starts only from a folder holding marker.txt."""
+    from emet_sdk.validate import load_yaml
+
+    root, golden, work, model = marked_bank(tmp_path), tmp_path / "golden", tmp_path / "work", tmp_path / "a model"
+    model.mkdir()
+    (model / "marker.txt").write_text("a model\n", encoding="utf-8")
+    args = [str(root), "--golden", str(golden), "--platform", "linux-test", "--engine", "fake-model-wake",
+            "--engine-param", f"model={model}", "--engine-param", "lag_frames=2", "--work", str(work), "--keep"]
+    assert replay.main(args + ["--update"]) == 0, capsys.readouterr().out
+    assert load_yaml(work / "m-0.1" / "body.yaml")["audio"]["wake"]["params"]["model"] == str(model.resolve())
+    written = bank_files.read(golden / "fake-model-wake" / "linux-test" / "m-0.1.json", "golden")
+    assert written["conditions"]["model_sha256"] == replay.model_sha256(model)
+    assert written["conditions"]["engine_params"] == {"lag_frames": "2"}
+    assert [w["take"] for w in written["wakes"]] == ["m-0.1/01", "m-0.1/02"]
+    (model / "marker.txt").write_text("another model\n", encoding="utf-8")
+    capsys.readouterr()
+    assert replay.main(args) == 1, "another model is another condition"
+    assert "m-0.1: PROBLEM the golden was made under" in capsys.readouterr().out
+
+
+def test_a_phase_drops_the_first_ms_and_counts_from_the_recordings_first_sample(fake_engine, tmp_path, capsys):
+    """T-turn 0.5 item 2: the same recording at phase 0 and at 40 ms, each
+    golden in its own folder. The second's wakes end 640 samples later in
+    the recording, in the same takes, over one frame fewer."""
+    root, golden = marked_bank(tmp_path), tmp_path / "golden"
+    args = [str(root), "--golden", str(golden), "--platform", "linux-test", "--engine", "fake-wake",
+            "--engine-param", "lag_frames=2"]
+    assert replay.main(args + ["--update"]) == 0
+    assert replay.main(args + ["--update", "--phase-ms", "40"]) == 0
+    at_0 = bank_files.read(golden / "fake-wake" / "linux-test" / "m-0.1.json", "golden")
+    at_40 = bank_files.read(golden / "fake-wake" / "phase-40ms" / "linux-test" / "m-0.1.json", "golden")
+    assert at_40["conditions"] == {**at_0["conditions"], "phase_ms": 40}
+    assert [w["wake_end_sample"] for w in at_0["wakes"]] == [7680, 71680]
+    assert [w["wake_end_sample"] for w in at_40["wakes"]] == [8320, 72320]
+    assert [w["take"] for w in at_40["wakes"]] == ["m-0.1/01", "m-0.1/02"]
+    assert (at_0["footer"]["frames"], at_40["footer"]["frames"]) == (100, 99)
+    capsys.readouterr()
+    assert replay.main(args + ["--phase-ms", "40"]) == 0
+    assert replay.main(args) == 0
+    assert capsys.readouterr().out.count("m-0.1: same as the golden") == 2
+    assert replay.main(args + ["--phase-ms", "40.03"]) == 1
+    assert "m-0.1: PROBLEM a phase of 40.03 ms is not a whole number of samples at 16000 Hz" in capsys.readouterr().out

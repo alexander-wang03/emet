@@ -10,7 +10,8 @@
                   and a line that only an advisory step needs comes just
                   before that step. GitHub passes it. The laptop leaves it
                   out and uses what is installed.
-    --log FILE    write everything printed to FILE as well, making its folder
+    --log FILE    write everything printed to FILE as well, making its folder;
+                  refused while another run that is still going writes FILE
 
 **Why this exists.** The steps of `ci.yml` used to be written twice: in the
 workflow, and in a shell script written again for each release beside the
@@ -72,7 +73,8 @@ or `ci: FAILED (names)`.
 
 Usage:  python tools/ci.py --list | --all | JOB [JOB ...]  [--install] [--log FILE]
 Exit:   0 green (an advisory failure included), 1 a blocking job failed, 2 a
-        command line this script does not know.
+        command line this script does not know, or a `--log` file another
+        run that is still going holds (nothing run, nothing written).
 """
 
 from __future__ import annotations
@@ -106,7 +108,8 @@ PACKAGES = ("emet-sdk", "emet-hal", "emet-providers", "emet-engine")
 
 #: The modules behind the optional extras. A body that only ever wakes
 #: installs none of them, so every test that needs one has to skip.
-OPTIONAL_MODULES = ("pocketsphinx", "sounddevice", "websockets", "httpx", "piper")
+#: `sherpa_onnx` is `emet-hal[sherpa]`'s, the opt-in wake plugin of 0.5.8.
+OPTIONAL_MODULES = ("pocketsphinx", "sounddevice", "websockets", "httpx", "piper", "sherpa_onnx")
 
 #: The pinned, hashed set of CI-only tools (stream B2's file).
 CI_TOOLS = "tools/ci/requirements.txt"
@@ -280,15 +283,84 @@ def run_command(argv: list[str], *, cwd: Path | None = None, env: dict[str, str]
     return Done(process.returncode, "".join(lines))
 
 
+#: Where a live run's lock on its `--log` file sits on Windows: one byte far
+#: past anything a run writes, so the lock never covers the text the run
+#: writes or another program reads. Windows locks a byte range, and "you can
+#: lock bytes that are beyond the end of the current file" (Microsoft's
+#: `LockFile` page, verified 2026-12-01); POSIX locks the whole file with
+#: `flock`.
+LOG_LOCK_AT = 1 << 30
+
+
+class LogHeld(Exception):
+    """Another run of this script that is still going holds the `--log` file."""
+
+
+def _lock_log(fd: int) -> bool:
+    """Take the run's lock on the open log without waiting, or say another
+    live process holds it. The operating system frees the lock when the
+    process that took it ends, however it ends."""
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, LOG_LOCK_AT, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        finally:
+            os.lseek(fd, 0, os.SEEK_SET)
+        return True
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock_log(fd: int) -> None:
+    """Free the lock `_lock_log` took. Closing the file frees it on POSIX;
+    on Windows the time the system takes to free a closed file's locks
+    "depends upon available system resources", and the same page asks a
+    process to free its own (`LockFile`, verified 2026-12-01)."""
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, LOG_LOCK_AT, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+
+
 class Output:
     """Where everything is printed: the console, and the `--log` file,
     whose folder is made when it does not exist yet (a new release's
-    `releases/vX.Y.Z/ci/` has none until the first run writes there)."""
+    `releases/vX.Y.Z/ci/` has none until the first run writes there).
+
+    A run holds a lock on its log until it closes it, and a second run
+    named the same file while the first is still going is refused before
+    it writes or empties anything: `LogHeld`. 0.5.7's `ci/ci.log` held two
+    `--all` runs written at once, with NUL bytes and two verdicts, and
+    its Stage 6 read the file as one green run (0.5.8's L45 and L66). A
+    log whose run has ended is written over, as before."""
 
     def __init__(self, log: Path | None = None) -> None:
-        if log:
-            Path(log).parent.mkdir(parents=True, exist_ok=True)
-        self._log = open(log, "w", encoding="utf-8", newline="\n") if log else None
+        self._log = None
+        if not log:
+            return
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        # Opened without emptying it, so a refused run leaves the live
+        # run's text whole; binary, so Windows writes no CR before an LF.
+        fd = os.open(log, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
+        if not _lock_log(fd):
+            os.close(fd)
+            raise LogHeld(f"{log} is the log of another run of tools/ci.py that is still going, and two runs "
+                          f"in one log mix their lines. Wait for it to end, or name another --log.")
+        os.ftruncate(fd, 0)
+        self._log = open(fd, "w", encoding="utf-8", newline="\n")
 
     def write(self, text: str) -> None:
         sys.stdout.write(text)
@@ -299,7 +371,10 @@ class Output:
 
     def close(self) -> None:
         if self._log:
+            self._log.flush()
+            _unlock_log(self._log.fileno())
             self._log.close()
+            self._log = None
 
 
 def _has_module(name: str) -> bool:
@@ -1281,14 +1356,16 @@ def numpy_arithmetic(ctx: Context) -> Outcome:
 #: Ledger L20: the extras no test job installs, put in a venv of their own
 #: and held to the licence gate. `piper` brings piper-tts, GPL-3.0-or-later
 #: by its exception in `tools/licences.json`, and onnxruntime; `audio`
-#: brings sounddevice and cffi. Local paths, so the SDK is this tree's and
-#: never another project's of that name on the index.
-EXTRAS_GATED = ("./emet-sdk", "./emet-hal[audio]", "./emet-providers[piper]")
+#: brings sounddevice and cffi. `sherpa` brings sherpa-onnx, Apache-2.0 by
+#: its `read` row, and on Linux the alsa-lib its wheel carries (0.5.8-D4).
+#: Local paths, so the SDK is this tree's and never another project's of
+#: that name on the index.
+EXTRAS_GATED = ("./emet-sdk", "./emet-hal[audio,sherpa]", "./emet-providers[piper]")
 
 
 def extras_install(ctx: Context) -> Outcome:
-    """A venv under the temp folder holding the SDK, `emet-hal[audio]` and
-    `emet-providers[piper]` and nothing else of this job's."""
+    """A venv under the temp folder holding the SDK, `emet-hal[audio,sherpa]`
+    and `emet-providers[piper]` and nothing else of this job's."""
     venv = ctx.scratch("extras-venv")
     made = ctx.check([ctx.python, "-m", "venv", venv])
     if made.status != PASSED:
@@ -1326,8 +1403,9 @@ def test_steps(ctx: Context) -> list[Step]:
     package's `filterwarnings = error` makes that warning a failure. After
     the blocking steps, 3.13 runs the bank builder's numpy test against
     numpy in a folder of its own (RC124), then the CI tools' licences and
-    coverage. Before those, 3.13 puts the `piper` and `audio` extras in a
-    venv of their own and runs the licence gate over it (ledger L20).
+    coverage. Before those, 3.13 puts the `piper`, `audio` and `sherpa`
+    extras in a venv of their own and runs the licence gate over it (ledger
+    L20).
     """
     newest = ctx.version == (3, 13)
     steps = package_installs(TEST_INSTALL)
@@ -1347,10 +1425,10 @@ def test_steps(ctx: Context) -> list[Step]:
         Step("CLI rejects the invalid examples", "invalid-examples", invalid_examples),
     ]
     if newest:
-        steps.append(Step("Install the piper and audio extras into a venv of their own", "extras-install",
+        steps.append(Step("Install the piper, audio and sherpa extras into a venv of their own", "extras-install",
                           extras_install, install=True, gate=True))
-        steps.append(Step("Every licence the piper and audio extras bring is on the allowed list", "extras-licences",
-                          extras_licences))
+        steps.append(Step("Every licence the piper, audio and sherpa extras bring is on the allowed list",
+                          "extras-licences", extras_licences))
         # After every blocking step, so the suites above ran in an
         # environment that held the four packages and nothing else. numpy
         # goes to a folder outside the interpreter, so it changes nothing
@@ -1394,16 +1472,18 @@ def extras_absent(ctx: Context) -> Outcome:
     if done.code != 0:
         return failed("a shadowed module still imports")
     ctx.state["shadow"] = env
-    ctx.say(f"installed here: {', '.join(present)}. All five are shadowed for the suites below.")
+    ctx.say(f"installed here: {', '.join(present)}. All {len(OPTIONAL_MODULES)} optional modules are shadowed "
+            "for the suites below.")
     return passed()
 
 
 def bare_steps(ctx: Context) -> list[Step]:
     """The four suites with every optional extra absent: no pocketsphinx, no
-    sounddevice, no websockets, no httpx, no piper-tts. On 3.13, the Python
-    the `test` job runs them on, the tools' tests follow with the same five
-    absent, as `releases/v0.5.5/ci/local_ci_055.sh` ran them on the laptop
-    ("no extras: test tools"), which GitHub's job never did."""
+    sounddevice, no websockets, no httpx, no piper-tts, no sherpa-onnx. On
+    3.13, the Python the `test` job runs them on, the tools' tests follow
+    with the same modules absent, as `releases/v0.5.5/ci/local_ci_055.sh` ran
+    them on the laptop ("no extras: test tools"), which GitHub's job never
+    did."""
     steps = [
         *package_installs(("emet-sdk[dev]", "emet-hal[dev]", "emet-providers[dev]", "emet-engine[dev]")),
         Step("Every optional extra is really absent", "absent", extras_absent, gate=True),
@@ -2177,13 +2257,51 @@ def replay_bank(ctx: Context) -> Outcome:
     return passed(f"{len(held)} recording(s) held to a golden")
 
 
+def bank_tools_install(ctx: Context) -> Outcome:
+    """L12 (0.5.7's L40): the bank tools' pinned list installed as its own
+    header says, `pip install -r` into a venv of its own, here under the
+    temp folder. Never into the job's interpreter: the list is for a tools
+    venv only (D9). Before this step nothing installed the list, so a
+    Dependabot bump of it was checked on nobody's machine but the laptop's."""
+    if not (ctx.root / BANK_REQUIREMENTS).is_file():
+        return not_run(f"{BANK_REQUIREMENTS} is missing")
+    venv = ctx.scratch("bank-tools-venv")
+    made = ctx.check([ctx.python, "-m", "venv", venv])
+    if made.status != PASSED:
+        return made
+    python = ctx.in_venv(venv, "python")
+    outcome = ctx.check([python, "-m", "pip", "install", "--disable-pip-version-check", "-r", BANK_REQUIREMENTS])
+    if outcome.status == PASSED:
+        ctx.state["bank-tools-venv"] = python
+    return outcome
+
+
+def bank_tools_licences(ctx: Context) -> Outcome:
+    """The licence gate's `--requirements` form over that venv: each pin
+    installed at its own version, and every distribution there held to D9's
+    rule with MPL-2.0 allowed, as the list's table was made."""
+    python = ctx.state.get("bank-tools-venv")
+    if python is None:
+        if ctx.install:
+            return not_run(f"the step before installed no venv from {BANK_REQUIREMENTS}")
+        return not_run(f"needs {BANK_REQUIREMENTS} in a venv of its own, which this job installs only under "
+                       "--install")
+    return script(ctx, "tools/check_licences.py", "--requirements", BANK_REQUIREMENTS, "--python", str(python))
+
+
 def bank_steps(set_name: str) -> Callable[[Context], list[Step]]:
     """P10's job for one set. The store's step comes first and is a gate,
-    so an empty store installs nothing and is not run, and a refused one
-    installs nothing and is the job's failure, in the store's own words."""
+    so an empty store installs nothing into the job's interpreter and
+    replays nothing, and a refused one is the job's failure, in the
+    store's own words.
+
+    The weekly full set ends on the bank tools' pinned list (L12), in a
+    venv of its own and held to the licence gate. Those two steps run
+    whatever the bank's steps did, since the list is no part of the replay,
+    and stay advisory when the job graduates, for the same reason."""
 
     def steps(ctx: Context) -> list[Step]:
-        return [
+        listed = [
             Step("The generated bank's store names this set", "store", lambda ctx: bank_store(ctx, set_name),
                  advisory=True, gate=True),
             *package_installs(BANK_INSTALL),
@@ -2191,6 +2309,14 @@ def bank_steps(set_name: str) -> Callable[[Context], list[Step]]:
                  gate=True),
             Step("Replay it and hold it to this platform's goldens", "replay", replay_bank),
         ]
+        if set_name == "full":
+            listed += [
+                Step("Install the bank tools' pinned list into a venv of its own", "tools-lock", bank_tools_install,
+                     install=True, always=True, advisory=True),
+                Step("Every licence the bank tools' list brings is on the tools' allowed list", "tools-licences",
+                     bank_tools_licences, always=True, advisory=True),
+            ]
+        return listed
 
     return steps
 
@@ -2231,8 +2357,8 @@ JOBS: tuple[Job, ...] = (
         "anywhere the bank's store is reached: GitHub on every pull request; the small set", bank_steps("small"),
         minutes=15),
     Job("bank-full", ("bank-full (advisory)",), False, False,
-        "anywhere the bank's store is reached: GitHub weekly, never on a pull request; the full set",
-        bank_steps("full"), minutes=60),
+        "anywhere the bank's store is reached: GitHub weekly, never on a pull request; the full set, "
+        "and the bank tools' pinned list", bank_steps("full"), minutes=60),
 )
 
 BY_KEY = {job.key: job for job in JOBS}
@@ -2490,7 +2616,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--install", action="store_true",
                         help="run each job's pip install lines, where the job places them, into the running "
                              "interpreter")
-    parser.add_argument("--log", metavar="FILE", help="write everything printed to FILE as well")
+    parser.add_argument("--log", metavar="FILE",
+                        help="write everything printed to FILE as well; refused while another live run writes it")
     parser.add_argument("--probe", choices=sorted(PROBES), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
@@ -2510,7 +2637,11 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    out = Output(Path(args.log) if args.log else None)
+    try:
+        out = Output(Path(args.log) if args.log else None)
+    except LogHeld as held:
+        print(f"ci: refused: {held}", file=sys.stderr)
+        return 2
     env, dropped = job_environment(dict(os.environ))
     ctx = Context(root=Path(__file__).resolve().parents[1], env=env, out=out, install=args.install)
     try:

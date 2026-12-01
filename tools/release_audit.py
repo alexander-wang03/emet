@@ -27,11 +27,14 @@ pending a failure; the release run ends with it.
 questions: the version bumped above master's, the title the changelog entry's,
 an entry that cites pull request N and no other, no attribution, not yet
 tagged. The merge day holds the rest: ready, every check green, mergeable,
-this checkout at the pull request's head with nothing uncommitted, and the
-entry dated today. The date is the one a script can hold only on the day:
-0.4.1, 0.5.0 and 0.5.1 were each dated the day their pull requests were
-finished, a day before they merged. A wrong date prints the command that
-fixes it.
+this checkout at the pull request's head with nothing uncommitted, the
+entry dated today, and the entry ending on its closing "Verified on"
+paragraph. The date is the one a script can hold only on the day: 0.4.1,
+0.5.0 and 0.5.1 were each dated the day their pull requests were finished,
+a day before they merged. A wrong date prints the command that fixes it.
+The closing line is written after the body run of the head, so no push
+before it can hold one; 0.5.7's entry merged without it. Only the entry
+the pull request adds is read, and the history audit asks no entry for it.
 
 The merge day also reads the release's own evidence, which a person used to
 check by hand, from the release's folder beside the repository
@@ -107,6 +110,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -167,6 +171,25 @@ BEFORE_THE_CODE = ("preflight", "sync", "install")
 #: The one file the head may differ in from the commit the body ran: the
 #: entry's closing line is written after the run (RELEASE_PROCESS.md §4).
 CLOSING_FILE = "CHANGELOG.md"
+
+#: How long one git or gh question may take, in seconds. A gh that waits
+#: on a network that does not answer holds the audit with nothing printed:
+#: on 2026-12-01 `gh repo view` gave no answer in 30 s and the history
+#: audit sat for ten minutes until it was ended (K4). An answer that does
+#: not come in time is read as a failure with no not-found text, so a gh
+#: question raises Unanswered and the run says to run it again.
+ASK_TIMEOUT_S = 120
+#: How long a question's output is read for once its processes are ended.
+ENDED_WAIT_S = 10
+
+#: How an entry's closing paragraph starts: one line, after its lists,
+#: naming the machine the release was verified on and the pull request
+#: (RELEASE_PROCESS.md §4 and §11). Every entry from 0.4.1 to 0.5.6 ends on
+#: one. 0.5.7's went out without it and its signed tag keeps it so (0.5.8's
+#: L53), so only the entry a pull request adds is asked for one. The audit
+#: holds the paragraph's first two words only; the machine and the pull
+#: request after them are the writer's to name.
+CLOSING_WORDS = "Verified on "
 
 #: A commit as `run.json` records it, whole. Anything else in that field is
 #: never handed to git, where a value that starts with `-` reads as an option.
@@ -347,11 +370,29 @@ class Audit:
         """The exit code, and stdout; on a failure stderr, then stdout. Stdout
         is kept since `gh pr checks` prints its table there and exits
         non-zero. Stderr goes first so the first line is the tool's own:
-        `gh api` prints the response body to stdout, a 502's included."""
-        result = subprocess.run(args, cwd=self.root, capture_output=True, text=True, encoding="utf-8")
-        if result.returncode == 0:
-            return 0, result.stdout.strip()
-        return result.returncode, (result.stderr.strip() + "\n" + result.stdout.strip()).strip()
+        `gh api` prints the response body to stdout, a 502's included. A
+        question with no answer in `ASK_TIMEOUT_S` exits 124, as `timeout`
+        does, with every process it started ended: on Windows a child that
+        holds the pipes (git's https helper, the git.exe behind Git for
+        Windows' cmd/git.exe) would keep `subprocess.run`'s read waiting
+        after its kill (G3-code-2)."""
+        process = subprocess.Popen(args, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, encoding="utf-8", start_new_session=os.name != "nt")
+        try:
+            out, err = process.communicate(timeout=ASK_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            _end_tree(process)
+            try:
+                process.communicate(timeout=ENDED_WAIT_S)
+            except subprocess.TimeoutExpired:
+                pass
+            return 124, f"{' '.join(args[:2])} gave no answer in {ASK_TIMEOUT_S} s"
+        except BaseException:
+            _end_tree(process)
+            raise
+        if process.returncode == 0:
+            return 0, out.strip()
+        return process.returncode, (err.strip() + "\n" + out.strip()).strip()
 
     def git(self, *args: str) -> str:
         code, out = self.run("git", *args)
@@ -585,6 +626,18 @@ class Audit:
                     f"sed -i 's/^## \\[{version}\\] - {entry.date}/## [{version}] - {today}/' CHANGELOG.md"
                     f" && git add CHANGELOG.md && git commit -s -m \"Date the {version} entry the day it merges\""
                     f" && git push"
+                )
+            # The merge day's, as the date is: the line is written after the
+            # body run of the head, so a push before it cannot hold one.
+            if not closing_paragraph(entry.message):
+                self.problem(
+                    version,
+                    f"the entry has no closing line: its last paragraph must start \"{CLOSING_WORDS.strip()}\" "
+                    "(RELEASE_PROCESS.md sections 4 and 11)",
+                )
+                self.fixes.append(
+                    f"git add CHANGELOG.md && git commit -s -m \"Close the {version} entry\" && git push"
+                    f"  # after ending the entry on its \"{CLOSING_WORDS.strip()}\" paragraph"
                 )
         pr = self.gh(
             "pr", "view", number, "--json", "state,isDraft,title,body,headRefOid,baseRefName,mergeable"
@@ -1186,6 +1239,15 @@ class Audit:
         ).returncode
 
 
+def closing_paragraph(message: str) -> str:
+    """An entry's closing paragraph: its last paragraph, when that starts at
+    the margin with `CLOSING_WORDS`; otherwise nothing. A "Verified on"
+    paragraph with a list or a heading after it is no closing line."""
+    paragraphs = [p for p in re.split(r"\n[ \t]*\n", message.strip("\n")) if p.strip()]
+    last = paragraphs[-1] if paragraphs else ""
+    return last if last.startswith(CLOSING_WORDS) else ""
+
+
 def _numbers(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in version.split(".") if n.isdigit())
 
@@ -1198,6 +1260,29 @@ def _paged(version: str) -> bool:
 
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+def _end_tree(process: subprocess.Popen) -> None:
+    """End a question and every process it started, by tools/ci.py's
+    `_end_tree`. On POSIX the question leads a process group of its own,
+    and the group is killed. On Windows `taskkill /T` ends the tree from its
+    process id, since a child holding the pipes outlives a kill of the
+    parent alone."""
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def _some(names: list[str], limit: int = 3) -> str:

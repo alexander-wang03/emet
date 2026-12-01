@@ -11,6 +11,7 @@ robot uses.
 from __future__ import annotations
 
 import asyncio
+import re
 import subprocess
 import wave
 from pathlib import Path
@@ -683,3 +684,281 @@ def test_a_question_while_the_model_cannot_answer_still_gets_the_line(tmp_path, 
     text = capsys.readouterr().out
     assert "  (the language model cannot answer; nothing was sent to the transcriber or the model)" in text
     assert "  emet: The part of me that thinks has been switched off. My owner needs to choose another." in text
+
+
+# ------------------------------------------------------------- 0.5.8's lines
+
+
+class Written:
+    """A distribution held in memory, its name, version and entry points, as
+    discovery reads an installed one."""
+
+    def __init__(self, name: str, version: str, entries: dict[str, dict[str, str]]) -> None:
+        from importlib import metadata
+
+        files = {
+            "METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+            "entry_points.txt": "".join(
+                f"[{group}]\n" + "".join(f"{n} = {v}\n" for n, v in names.items()) for group, names in entries.items()
+            ),
+        }
+
+        class Dist(metadata.Distribution):
+            def read_text(self, filename):
+                return files.get(filename)
+
+            def locate_file(self, path):
+                return Path(str(path))
+
+        self.dist = Dist()
+
+
+def installed_and(*extra: Written):
+    """What is installed, and the written distributions after it."""
+    from importlib.metadata import entry_points
+
+    from emet_sdk.discovery import PluginRegistry
+
+    groups = ("emet.actuators", "emet.sensors", "emet.locomotion", "emet.wake", "emet.audio",
+              "emet.audio_out", "emet.stt", "emet.llm", "emet.tts")
+    eps = [ep for group in groups for ep in entry_points(group=group)]
+    eps += [ep for written in extra for ep in written.dist.entry_points]
+    return PluginRegistry.from_entry_points(eps)
+
+
+def use_registry(monkeypatch, registry) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(talk, "PluginRegistry", SimpleNamespace(discover=lambda: registry))
+
+
+#: The mock language model, offered by a package of somebody else's: it
+#: names no address, so its boot line says where it sends is not stated.
+ACME = Written("acme-models", "1.0", {"emet.llm": {"acme": "emet_providers.mock:MockLanguageModel"}})
+
+
+def test_a_plugin_that_names_no_address_is_not_stated_on_each_turn_and_in_the_footer(tmp_path, monkeypatch, capsys):
+    """0.5.7's L78, answered yes as D27: the turn line and the footer say of
+    such a stage what its boot line says, and never that nothing left the
+    body; the events file names the stage and sums what it was handed."""
+    import json
+
+    from jsonschema import Draft202012Validator
+
+    from emet_engine.events import SCHEMA
+
+    manifest = body(write_wav(tmp_path / "two.wav", spoken(b"first", b"one") + spoken(b"second", b"two")))
+    manifest["models"]["chat"] = {"provider": "acme"}
+    stub_loaders(monkeypatch, manifest, soul())
+    use_registry(monkeypatch, installed_and(ACME))
+    path = tmp_path / "talk.jsonl"
+
+    assert talk.main(["body.yaml", "soul.yaml", "--stats", "--events", str(path)]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("  answers  acme") and line.endswith(", where it sends is not stated, from acme-models 1.0")
+               for line in out)
+    turns = [line for line in out if line.startswith("  (turn gap ")]
+    assert len(turns) == 2
+    assert all(re.search(r"; \d+ characters to the language model, where it sends is not stated\)$", t) for t in turns)
+    assert not any("nothing left the body" in line for line in out)
+    sent = [line for line in out if line.startswith("  sent ")]
+    assert len(sent) == 1 and re.fullmatch(
+        r"  sent          \d+ characters to the language model, where it sends is not stated", sent[0])
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    validator = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
+    for record in records:
+        validator.validate(record)
+    assert records[0]["version"] == "1.1"
+    assert [r["not_stated"] for r in records if r.get("kind") == "turn"] == [["llm"], ["llm"]]
+    handed = sum(r["llm_chars"] for r in records if r.get("kind") == "turn")
+    assert records[-1]["not_stated"] == [{"stage": "llm", "chars": handed}] and records[-1]["sent"] == []
+
+
+def test_emets_own_plugins_are_never_not_stated(tmp_path, monkeypatch, capsys):
+    stub_loaders(monkeypatch, body(write_wav(tmp_path / "one.wav", spoken(b"first", b"one"))), soul())
+
+    assert talk.main(["body.yaml", "soul.yaml", "--stats"]) == 0
+
+    out = capsys.readouterr().out
+    assert "not stated" not in out
+    assert "nothing left the body)" in out and "  sent          nothing left the body" in out
+
+
+def versioned_wake(monkeypatch) -> None:
+    """A wake engine whose plugin reads its version, as A1's sherpa-onnx
+    plugin does (`sherpa-onnx 2.0.3`): the mock, answering to another name,
+    in a module discovery can import."""
+    import sys
+    from types import ModuleType
+
+    from emet_sdk.types import WakeDescriptor
+
+    from emet_hal.mock import MockWake
+
+    class VersionedWake(MockWake):
+        engine = "acme-wake"
+
+        def describe(self) -> WakeDescriptor:
+            described = super().describe()
+            return WakeDescriptor(engine="acme-wake 1.2.0", phrases=described.phrases, healthy=described.healthy)
+
+    module = ModuleType("a9_versioned_wake")
+    module.VersionedWake = VersionedWake  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "a9_versioned_wake", module)
+
+
+VERSIONED_WAKE = Written("acme-wake", "1.2.0", {"emet.wake": {"acme-wake": "a9_versioned_wake:VersionedWake"}})
+
+
+def test_the_wake_line_names_the_engine_as_its_plugin_describes_it(tmp_path, monkeypatch, capsys):
+    """The `wake` boot line prints `describe().engine`, as contract 0.5.8 section 2 says."""
+    versioned_wake(monkeypatch)
+    manifest = body(write_wav(tmp_path / "w.wav", false_wake()))
+    manifest["audio"]["wake"] = {"engine": "acme-wake", "params": {}}
+    stub_loaders(monkeypatch, manifest, soul())
+    use_registry(monkeypatch, installed_and(VERSIONED_WAKE))
+
+    assert talk.main(["body.yaml", "soul.yaml"]) == 0
+    assert "  wake     acme-wake 1.2.0 on wav, 16000 Hz" in capsys.readouterr().out.splitlines()
+
+
+def test_the_wake_line_of_pocketsphinx_and_the_mock_is_unchanged(tmp_path, monkeypatch, capsys):
+    """Their descriptors name the engine as the manifest does, so the line
+    reads as it did before 0.5.8."""
+    from types import SimpleNamespace
+
+    from emet_sdk.types import WakeDescriptor
+
+    from emet_hal.pocketsphinx_wake import PocketSphinxWake
+
+    pocketsphinx = PocketSphinxWake({"engine": "pocketsphinx", "params": {}}, PHRASE)
+    assert cli.wake_engine(SimpleNamespace(descriptor=pocketsphinx.describe(), engine_name="pocketsphinx")) == (
+        "pocketsphinx")
+    assert cli.wake_engine(SimpleNamespace(descriptor=WakeDescriptor(engine=""), engine_name="acme")) == "acme"
+    stub_loaders(monkeypatch, body(write_wav(tmp_path / "m.wav", false_wake())), soul())
+    assert talk.main(["body.yaml", "soul.yaml"]) == 0
+    assert "  wake     mock on wav, 16000 Hz" in capsys.readouterr().out.splitlines()
+
+
+#: A source that is no file: the wav source under another name, so the run
+#: counts as one on a sound card, as the microphone's does.
+CARD = Written("acme-card", "1.0", {"emet.audio": {"card": "emet_hal.audio:WavSource"}})
+MIC_ON = "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]"
+MIC_OFF = "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [off]"
+MIC_SCONTENTS = (
+    "Simple mixer control 'Mic',0\n  Capabilities: cvolume cvolume-joined cswitch cswitch-joined\n"
+    "  Capture channels: Mono\n  Limits: Capture 0 - 16\n  Mono: Capture 16 [100%] [23.81dB] [on]\n"
+    "Simple mixer control 'Auto Gain Control',0\n  Capabilities: pswitch pswitch-joined\n"
+    "  Playback channels: Mono\n  Mono: Playback [AGC]\n"
+)
+
+
+def on_a_card(monkeypatch, tmp_path, agc=("on", "on")) -> list[str]:
+    """`amixer` and the card list of the reference body, card 3 giving one
+    reading before the session starts and one at the footer. Returns the
+    phase of the run each reading was taken in."""
+    cards = tmp_path / "cards"
+    cards.write_text(" 3 [Device         ]: USB-Audio - USB PnP Sound Device\n", encoding="utf-8")
+    monkeypatch.setattr(board, "ASOUND_CARDS", cards)
+    phase, phases = {"now": "boot"}, []
+    readings = iter(agc)
+    real_start, real_footer = ListenSession.start, talk.print_run_footer
+
+    async def start(self):
+        phase["now"] = "running"
+        await real_start(self)
+
+    def footer(*a, **kw):
+        phase["now"] = "footer"
+        return real_footer(*a, **kw)
+
+    def run(card: int) -> str:
+        phases.append(phase["now"])
+        return MIC_SCONTENTS.replace("AGC", next(readings))
+
+    monkeypatch.setattr(ListenSession, "start", start)
+    monkeypatch.setattr(talk, "print_run_footer", footer)
+    monkeypatch.setattr(board, "find_amixer", lambda: run)
+    return phases
+
+
+def card_body(tmp_path) -> dict:
+    manifest = body(write_wav(tmp_path / "c.wav", spoken(b"what", b"time")))
+    manifest["audio"]["input"] = {"source": "card", "device": "plughw:CARD=Device,DEV=0",
+                                  "params": {"path": str(tmp_path / "c.wav")}}
+    return manifest
+
+
+def test_stats_on_a_sound_card_prints_its_capture_controls_after_the_board(tmp_path, monkeypatch, capsys):
+    """AF1 stage 1: read before the session starts and again at the footer,
+    printed after the `board` lines in the manifest's own words, and written
+    to the events file."""
+    import json
+
+    stub_loaders(monkeypatch, card_body(tmp_path), soul())
+    use_registry(monkeypatch, installed_and(CARD))
+    phases = on_a_card(monkeypatch, tmp_path)
+    monkeypatch.setattr(board, "load_average", lambda: (0.07, 0.06, 0.05))
+    path = tmp_path / "card.jsonl"
+
+    assert talk.main(["body.yaml", "soul.yaml", "--stats", "--events", str(path)]) == 0
+
+    rows = capsys.readouterr().out.splitlines()
+    verdict = next(i for i, row in enumerate(rows) if row.startswith("  verdict "))
+    assert rows[verdict - 3:verdict] == [
+        "  board         at start: load 0.07 0.06 0.05",
+        "  board         at end:   load 0.07 0.06 0.05",
+        f"  capture       card 3 (Device): {MIC_ON}",
+    ]
+    assert phases == ["boot", "footer"]
+    footer = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    assert footer["capture"] == [{"card": 3, "id": "Device", "start": MIC_ON, "end": MIC_ON}]
+
+
+def test_a_control_changed_during_the_run_is_printed_at_start_and_at_end(tmp_path, monkeypatch, capsys):
+    stub_loaders(monkeypatch, card_body(tmp_path), soul())
+    use_registry(monkeypatch, installed_and(CARD))
+    on_a_card(monkeypatch, tmp_path, agc=("on", "off"))
+
+    assert talk.main(["body.yaml", "soul.yaml", "--stats"]) == 0
+
+    assert [row for row in capsys.readouterr().out.splitlines() if row.startswith("  capture ")] == [
+        f"  capture       card 3 (Device) at start: {MIC_ON}",
+        f"  capture       card 3 (Device) at end:   {MIC_OFF}",
+    ]
+
+
+@pytest.mark.parametrize("flags", [["--stats"], ["--stats", "--replay"]], ids=["wav", "replay"])
+def test_a_replay_reads_no_capture_control(tmp_path, monkeypatch, capsys, flags):
+    """A file's audio was captured by no card of this machine, so a replay
+    prints no capture line and asks `amixer` nothing."""
+    import json
+
+    wav = write_wav(tmp_path / "r.wav", spoken(b"what", b"time"))
+    stub_loaders(monkeypatch, body(wav), soul())
+    asked: list[str] = []
+    monkeypatch.setattr(board, "find_amixer", lambda: asked.append("amixer"))
+    path = tmp_path / "r.jsonl"
+    argv = [*flags, wav] if "--replay" in flags else list(flags)
+    events = ["--events", str(path)] if "--stats" in flags else []
+
+    assert talk.main(["body.yaml", "soul.yaml", *argv, *events]) == 0
+
+    assert asked == [] and "  capture " not in capsys.readouterr().out
+    if events:
+        assert json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["capture"] is None
+
+
+def test_a_run_on_a_sound_card_without_stats_reads_no_capture_control(tmp_path, monkeypatch, capsys):
+    """Without `--stats` nothing prints the controls, so `amixer` is asked
+    nothing, on a sound card as on a file."""
+    stub_loaders(monkeypatch, card_body(tmp_path), soul())
+    use_registry(monkeypatch, installed_and(CARD))
+    phases = on_a_card(monkeypatch, tmp_path)
+
+    assert talk.main(["body.yaml", "soul.yaml"]) == 0
+
+    out = capsys.readouterr().out
+    assert "  wake     mock on card, 16000 Hz" in out.splitlines()
+    assert phases == [] and "  capture " not in out

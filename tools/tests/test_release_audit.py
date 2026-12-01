@@ -24,7 +24,9 @@ import copy
 import datetime
 import json
 import shutil
+import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -59,6 +61,9 @@ Teach it to count.
 ### Added
 
 - It counts to ten (#12).
+
+Verified on the laptop and, over SSH, on the reference body, a Raspberry
+Pi 5, on 1a2b3c4. Measurements in #12.
 
 ## [0.9.0] - 2026-11-01
 
@@ -1717,9 +1722,11 @@ def test_a_version_not_above_masters_and_another_title_are_still_refused(world):
                        "is not one (a Dependabot update) goes into the next pull request that is (RELEASING.md)")
     assert told[1] == "0.9.0: the entry cites #11, not #12"
     assert told[2] == "0.9.0: the entry is dated 2026-11-01; merged today it is 2026-12-01"
-    assert told[3] == "0.9.0: #12 is titled 'Give it more numbers', not '0.9.0: Give it numbers'"
+    # Read as the entry this pull request adds, 0.9.0's has no closing line.
+    assert told[3] == (f"0.9.0: {NO_CLOSING}")
+    assert told[4] == "0.9.0: #12 is titled 'Give it more numbers', not '0.9.0: Give it numbers'"
     # The folder named holds 0.9.1's plan and runs, and the packages say 0.9.0.
-    assert told[4] == f"0.9.0: {PLAN_SHOWN} is the plan for {VERSION}, and the packages declare 0.9.0"
+    assert told[5] == f"0.9.0: {PLAN_SHOWN} is the plan for {VERSION}, and the packages declare 0.9.0"
     assert code == 1 and world.merged == []
 
 
@@ -1731,6 +1738,157 @@ def test_github_not_answering_still_stops_the_run_with_its_own_line(world, capsy
                                     "(https://api.github.com/graphql)); run it again. Nothing was merged.")
     assert "body evidence" not in captured.out
     assert code == 1 and world.merged == []
+
+
+# ------------------------------------------ the entry's closing line (L53)
+
+NO_CLOSING = ('the entry has no closing line: its last paragraph must start "Verified on" '
+              "(RELEASE_PROCESS.md sections 4 and 11)")
+CLOSE_IT = ('git add CHANGELOG.md && git commit -s -m "Close the 0.9.1 entry" && git push'
+            '  # after ending the entry on its "Verified on" paragraph')
+CLOSING_LINE = ("\nVerified on the laptop and, over SSH, on the reference body, a Raspberry\n"
+                "Pi 5, on 1a2b3c4. Measurements in #12.\n")
+
+
+def unclosed(world: World, after: str = "") -> None:
+    """0.9.1's entry without its closing paragraph, or with `after` behind it."""
+    assert CLOSING_LINE in CHANGELOG
+    (world.root / "CHANGELOG.md").write_text(CHANGELOG.replace(CLOSING_LINE, CLOSING_LINE + after if after else ""),
+                                             encoding="utf-8")
+
+
+@pytest.mark.parametrize("options", [["--merge"], []])
+def test_an_entry_with_no_closing_line_is_refused_on_the_merge_day_with_its_fix(world, options):
+    """RP16's audit half: 0.5.7's entry merged with no "Verified on" line,
+    which RELEASE_PROCESS.md section 4 asks for and nothing refused. The
+    merge refuses it now, and so does the check Stage 7 exits on."""
+    unclosed(world)
+    code, out = world.audit(*options)
+    assert problems(out) == [f"{VERSION}: {NO_CLOSING}"]
+    assert fixes(out) == [CLOSE_IT]
+    assert said(out) == "body evidence: ok"
+    assert code == 1 and world.merged == []
+
+
+def test_a_verified_on_paragraph_with_a_list_after_it_is_no_closing_line(world):
+    unclosed(world, after="\n### Fixed\n\n- It stops at ten (#12).\n")
+    code, out = world.audit("--merge")
+    assert problems(out) == [f"{VERSION}: {NO_CLOSING}"] and code == 1 and world.merged == []
+
+
+def test_ci_on_every_push_asks_for_no_closing_line(world, monkeypatch):
+    """The line is written after the body run of the head, so a push before
+    it cannot hold one, and `release audit` stays green until the merge day."""
+    refuse_to_read(monkeypatch)
+    unclosed(world)
+    code, out = world.audit("--ci")
+    assert problems(out) == [] and code == 0
+
+
+def test_only_the_entry_the_pull_request_adds_is_read(world):
+    """0.9.0's entry has no closing line, as 0.5.7's on master has none, and
+    the merge of 0.9.1 passes."""
+    assert release_audit.closing_paragraph(release_audit.Audit(world.root, world.root / "CHANGELOG.md",
+                                                               "origin/master").entry("0.9.0").message) == ""
+    code, out = world.audit("--merge")
+    assert problems(out) == [] and code == 0 and len(world.merged) == 1
+
+
+def test_the_history_audit_asks_no_entry_for_a_closing_line(tmp_path, monkeypatch, capsys):
+    """Every version on master is read as it is: 0.5.7's signed tag holds
+    its entry with no closing line, and the audit of the history stays
+    green over it (L53)."""
+    root = tmp_path / "emet"
+    root.mkdir()
+    (root / "CHANGELOG.md").write_text("# Changelog\n\n## [0.4.1] - 2026-09-23\n\nCount.\n\n### Added\n\n"
+                                       "- Counting (#12)\n", encoding="utf-8")
+    answers: dict[tuple[str, ...], tuple[int, str]] = {
+        ("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"): (0, "example/emet"),
+        ("git", "log", "--first-parent", "--format=%H%x09%s", "origin/master"): (0, f"{HEAD}\t0.4.1: Count"),
+        ("git", "log", "-1", "--format=%cd", "--date=short", HEAD): (0, "2026-09-23"),
+        ("git", "log", "-1", "--format=%B", HEAD): (0, "0.4.1: Count"),
+        ("gh", "pr", "view", "12", "--json", "state,title,body,mergeCommit"): (0, json.dumps(
+            {"state": "MERGED", "title": "0.4.1: Count", "body": "", "mergeCommit": {"oid": HEAD}})),
+        ("git", "tag", "--list", "v0.4.1"): (0, ""),
+        **{("git", "show", f"{HEAD}:{package}/pyproject.toml"): (0, 'version = "0.4.1"')
+           for package in release_audit.PACKAGES},
+    }
+    monkeypatch.setattr(release_audit.Audit, "run", lambda audit, *args: answers[args])
+    monkeypatch.setattr(release_audit.subprocess, "run", no_subprocess)
+    code = release_audit.main(["release_audit.py", "--root", str(root)])
+    assert capsys.readouterr().out.splitlines() == ["release-audit: pending, 0.4.1: merged, not yet tagged",
+                                                    "release-audit: ok, every version on origin/master since 0.4.1"]
+    assert code == 0
+
+
+def test_the_closing_paragraph_is_the_last_one_at_the_margin():
+    closing = release_audit.closing_paragraph
+    assert closing("0.9.1: Count\n\n### Added\n\n- One (#12)\n\nVerified on the laptop,\non 1a2b3c4.\n") == (
+        "Verified on the laptop,\non 1a2b3c4.")
+    assert closing("0.9.1: Count\n\n### Added\n\n- One (#12)\n") == ""
+    assert closing("0.9.1: Count\n\n- One (#12)\n\n  Verified on the laptop.\n") == "", "inside the item"
+    assert closing("0.9.1: Count\n\nVerified on the laptop.\n\n- One (#12)\n") == "", "a list after it"
+    assert closing("0.9.1: Count\n\n- One (#12)\n  \nVerified on the laptop.\n") == "Verified on the laptop."
+    assert closing("0.9.1: Count\n\n- One (#12)\n\nverified on the laptop.\n") == ""
+    assert closing("") == ""
+    # The check holds the first two words and the refusal asks for no more
+    # (G3-tests-1): what the line names after them is the writer's.
+    assert closing("0.9.1: Count\n\n- One (#12)\n\nVerified on nothing at all.\n") == "Verified on nothing at all."
+
+
+# ------------------------------------------ a question with no answer (K4)
+
+
+def test_a_question_with_no_answer_in_time_reads_as_github_not_answering(tmp_path, monkeypatch, capsys):
+    """Every git and gh question carries a limit. On 2026-12-01 gh gave no
+    answer and the audit sat ten minutes with nothing printed; now a
+    question that runs out is a failure with no not-found text, so gh's
+    raises Unanswered and the run stops on its own line."""
+    limits: list[float] = []
+    ended: list[object] = []
+
+    class Hangs:
+        """A question that never answers, each read running out at its limit."""
+
+        def __init__(self, args, **how):
+            self.args, self.pid = args, 0
+
+        def communicate(self, timeout=None):
+            limits.append(timeout)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(release_audit.subprocess, "Popen", Hangs)
+    monkeypatch.setattr(release_audit, "_end_tree", ended.append)
+    audit = release_audit.Audit(tmp_path, tmp_path / "CHANGELOG.md", "origin/master")
+    said = f"gh repo gave no answer in {release_audit.ASK_TIMEOUT_S} s"
+    assert audit.run("gh", "repo", "view") == (124, said)
+    assert limits == [release_audit.ASK_TIMEOUT_S, release_audit.ENDED_WAIT_S] and len(ended) == 1
+    assert 0 < release_audit.ASK_TIMEOUT_S <= 300
+    with pytest.raises(release_audit.Unanswered, match="gh pr gave no answer in"):
+        audit.gh("pr", "view", "12", "--json", "body")
+    assert release_audit.main(["release_audit.py", "--root", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.strip() == f"release-audit: the GitHub CLI cannot see this repository: {said}"
+
+
+def test_a_question_whose_child_holds_its_output_is_ended_at_the_limit(tmp_path, monkeypatch):
+    """G3-code-2: a program that starts a child holding its stdout and
+    stderr, then waits, as `git ls-remote` does behind its https helper. On
+    Windows `subprocess.run` killed the program alone and then read until the
+    child let go, 25 s against a 3 s limit; the whole tree is ended now. A
+    venv's python.exe is itself a launcher with a child, so this runs that
+    case too."""
+    hold_s = 60
+    program = tmp_path / "stuck.py"
+    program.write_text("import subprocess, sys, time\n"
+                       f"subprocess.Popen([sys.executable, '-c', 'import time; time.sleep({hold_s})'])\n"
+                       f"time.sleep({hold_s})\n", encoding="utf-8")
+    monkeypatch.setattr(release_audit, "ASK_TIMEOUT_S", 5)
+    audit = release_audit.Audit(tmp_path, tmp_path / "CHANGELOG.md", "origin/master")
+    began = time.monotonic()
+    code, out = audit.run(sys.executable, str(program))
+    took = time.monotonic() - began
+    assert (code, out) == (124, f"{sys.executable} {program} gave no answer in 5 s")
+    assert took < 30, f"waited {took:.0f} s for a child the limit should have ended"
 
 
 # ------------------------------------------------- the real runs of 0.5.5

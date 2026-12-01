@@ -214,6 +214,40 @@ def test_a_wav_source_can_be_built_the_way_the_engine_builds_it(tmp_path):
     assert len(run(scenario())) == 2560
 
 
+def test_the_wav_source_lets_another_task_run_between_two_reads(tmp_path):
+    """The live source awaits its queue for each frame, so the loop runs
+    other tasks between frames; a file read faster than real time must too,
+    or a replay holds the loop for the whole file in one step (0.5.7's
+    ledger L157: 63 s of the soak in one step under `-X dev`). A counter
+    task records how often it ran by each frame: once more by every frame."""
+    src = WavSource.from_path(str(write_wav(tmp_path / "yield.wav", silence(1280 * 4))))
+
+    async def scenario():
+        ticks = 0
+
+        async def counter():
+            nonlocal ticks
+            while True:
+                ticks += 1
+                await asyncio.sleep(0)
+
+        await src.start()
+        task = asyncio.ensure_future(counter())
+        seen = []
+        while await src.read() is not None:
+            seen.append(ticks)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await src.stop()
+        return seen
+
+    seen = run(scenario())
+    assert len(seen) == 4
+    assert seen[0] >= 1, "the first frame came before the other task ever ran"
+    assert all(later > earlier for earlier, later in zip(seen, seen[1:])), seen
+
+
 def test_a_wav_source_with_no_path_says_so(tmp_path):
     src = WavSource({"source": "wav"})
     with pytest.raises(AudioError, match="params.path"):

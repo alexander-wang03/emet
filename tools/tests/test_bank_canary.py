@@ -735,6 +735,27 @@ def test_each_vendors_word_for_a_model_going_away_fails_its_row(bank, capsys, ve
     assert failed and all("lifecycle.py" in line for line in failed)
 
 
+def test_a_deepgram_model_listed_under_its_architecture_is_served(bank, capsys):
+    # Deepgram lists `model=nova-3` as `nova-3-general` with `architecture:
+    # nova-3` (List Models, read 2026-12-01); December's canary failed the row
+    # while the same run's live turn answered from nova-3.
+    body = {"stt": [{"canonical_name": "nova-3-general", "architecture": "nova-3", "version": "2025-04-17.21547"}],
+            "tts": [{"canonical_name": "aura-2-thalia-en", "architecture": "aura-2"}]}
+    code, _, _ = run(bank, "--spend", vendors=Vendors({"https://api.deepgram.com/v1/models": (200, body)}))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "lifecycle  nova-3  deepgram  listed as nova-3-general, and Deepgram states no retirement date" in out
+
+
+def test_another_models_architecture_does_not_serve_the_default(bank, capsys):
+    body = {"stt": [{"canonical_name": "nova-2-general", "architecture": "nova-2"}],
+            "tts": [{"canonical_name": "aura-2-thalia-en", "architecture": "aura-2"}]}
+    code, _, _ = run(bank, "--spend", vendors=Vendors({"https://api.deepgram.com/v1/models": (200, body)}))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "lifecycle  nova-3  deepgram  not listed among Deepgram's 2 models (table: none)" in out
+
+
 def test_a_vendor_whose_key_is_absent_is_not_run_and_the_canary_does_not_pass(bank, capsys, monkeypatch):
     monkeypatch.delenv("EMET_OPENAI_KEY")
     vendors = Vendors()

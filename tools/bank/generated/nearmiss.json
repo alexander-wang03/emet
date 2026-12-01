@@ -1,0 +1,1393 @@
+{
+  "format": "emet-generated-phrases/1",
+  "note": "What the generated bank's nearmiss set says (WK2 stage 1). Written by tools/bank/nearmiss.py --write and never by hand: `--check` says whether it is still what the tool writes. Each decoy is the phrase with one word swapped for the most common dictionary word one phone edit from it; `also` lists the other words said the same way, and `at` is the edit's place in the phrase in phones from 1. A word that sounds the same as the phrase's word is left out, since the engine should wake on it. The phrase alone, first and last, is a control that should wake it.",
+  "wake": "hey emet",
+  "say_as": {},
+  "made": {
+    "by": "tools/bank/nearmiss.py",
+    "pocketsphinx": "5.1.1",
+    "dictionary": {
+      "name": "cmudict-en-us.dict",
+      "sha256": "f25c7729a26d294273c29aa3bbe8882c5c1dd08d8d716624aebd45ab52b542fc"
+    },
+    "rank": {
+      "name": "en-us.lm.bin",
+      "sha256": "db21d0642286677699e6dbc859d2e5395570222361999387ce60f6e1d01995d6",
+      "by": "unigram log probability"
+    },
+    "spellings": {
+      "hey": [
+        "HH EY"
+      ],
+      "emet": [
+        "EH M EH T",
+        "EY M EH T",
+        "IH M EH T"
+      ]
+    },
+    "near_misses": {
+      "hey": 46,
+      "emet": 15
+    },
+    "words": {
+      "hey": 155,
+      "emet": 19
+    }
+  },
+  "groups": [
+    {
+      "id": "control-first",
+      "kind": "wake_pause",
+      "slot_s": 6.0,
+      "source": "generated/phrases.json, group wake",
+      "note": "the wake phrase alone, which should wake it, before the near misses",
+      "phrases": [
+        {
+          "id": "control-1",
+          "text": "hey emet",
+          "question": null,
+          "first_sound": null,
+          "ends": "."
+        }
+      ]
+    },
+    {
+      "id": "near-hey",
+      "kind": "decoy",
+      "slot_s": 6.0,
+      "source": "tools/bank/nearmiss.py, from pocketsphinx's cmudict-en-us.dict",
+      "note": "the phrase with 'hey' swapped for a word one phone edit from it",
+      "phrases": [
+        {
+          "id": "hey-bay",
+          "text": "bay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "bay",
+          "replaces": "hey",
+          "sound": "B EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "B"
+          },
+          "at": 1,
+          "also": [
+            "bayh",
+            "bey",
+            "baye"
+          ]
+        },
+        {
+          "id": "hey-che",
+          "text": "che emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "che",
+          "replaces": "hey",
+          "sound": "CH EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "CH"
+          },
+          "at": 1,
+          "also": []
+        },
+        {
+          "id": "hey-day",
+          "text": "day emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "day",
+          "replaces": "hey",
+          "sound": "D EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "D"
+          },
+          "at": 1,
+          "also": [
+            "dae",
+            "dey",
+            "daye",
+            "de"
+          ]
+        },
+        {
+          "id": "hey-they",
+          "text": "they emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "they",
+          "replaces": "hey",
+          "sound": "DH EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "DH"
+          },
+          "at": 1,
+          "also": []
+        },
+        {
+          "id": "hey-array",
+          "text": "array emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "array",
+          "replaces": "hey",
+          "sound": "ER EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "ER"
+          },
+          "at": 1,
+          "also": []
+        },
+        {
+          "id": "hey-a",
+          "text": "a emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "a",
+          "replaces": "hey",
+          "sound": "EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "delete",
+            "place": 1,
+            "old": "HH",
+            "new": null
+          },
+          "at": 1,
+          "also": [
+            "ay",
+            "ae"
+          ]
+        },
+        {
+          "id": "hey-faye",
+          "text": "faye emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "faye",
+          "replaces": "hey",
+          "sound": "F EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "F"
+          },
+          "at": 1,
+          "also": [
+            "fey",
+            "fay",
+            "fe"
+          ]
+        },
+        {
+          "id": "hey-gay",
+          "text": "gay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "gay",
+          "replaces": "hey",
+          "sound": "G EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "G"
+          },
+          "at": 1,
+          "also": [
+            "gaye",
+            "gai",
+            "guay"
+          ]
+        },
+        {
+          "id": "hey-jay",
+          "text": "jay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "jay",
+          "replaces": "hey",
+          "sound": "JH EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "JH"
+          },
+          "at": 1,
+          "also": [
+            "jae",
+            "jaye",
+            "j"
+          ]
+        },
+        {
+          "id": "hey-kay",
+          "text": "kay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "kay",
+          "replaces": "hey",
+          "sound": "K EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "K"
+          },
+          "at": 1,
+          "also": [
+            "kaye",
+            "quay",
+            "cay",
+            "quai",
+            "khe",
+            "quaye",
+            "k"
+          ]
+        },
+        {
+          "id": "hey-lay",
+          "text": "lay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "lay",
+          "replaces": "hey",
+          "sound": "L EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "L"
+          },
+          "at": 1,
+          "also": [
+            "les",
+            "ley",
+            "lei",
+            "lait",
+            "laye",
+            "leyh"
+          ]
+        },
+        {
+          "id": "hey-may",
+          "text": "may emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "may",
+          "replaces": "hey",
+          "sound": "M EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "M"
+          },
+          "at": 1,
+          "also": [
+            "mae",
+            "mei",
+            "maye",
+            "mey"
+          ]
+        },
+        {
+          "id": "hey-nay",
+          "text": "nay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "nay",
+          "replaces": "hey",
+          "sound": "N EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "N"
+          },
+          "at": 1,
+          "also": [
+            "ney",
+            "neigh",
+            "nej",
+            "ne"
+          ]
+        },
+        {
+          "id": "hey-pay",
+          "text": "pay emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "pay",
+          "replaces": "hey",
+          "sound": "P EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "P"
+          },
+          "at": 1,
+          "also": [
+            "pei",
+            "paye"
+          ]
+        },
+        {
+          "id": "hey-ray",
+          "text": "ray emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "ray",
+          "replaces": "hey",
+          "sound": "R EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "R"
+          },
+          "at": 1,
+          "also": [
+            "rey",
+            "rae",
+            "rea",
+            "wray",
+            "raye",
+            "reay",
+            "re"
+          ]
+        },
+        {
+          "id": "hey-say",
+          "text": "say emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "say",
+          "replaces": "hey",
+          "sound": "S EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "S"
+          },
+          "at": 1,
+          "also": [
+            "seay",
+            "saye",
+            "se"
+          ]
+        },
+        {
+          "id": "hey-shea",
+          "text": "shea emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "shea",
+          "replaces": "hey",
+          "sound": "SH EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "SH"
+          },
+          "at": 1,
+          "also": [
+            "shay",
+            "chez",
+            "sze",
+            "schey"
+          ]
+        },
+        {
+          "id": "hey-tae",
+          "text": "tae emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "tae",
+          "replaces": "hey",
+          "sound": "T EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "T"
+          },
+          "at": 1,
+          "also": [
+            "tay"
+          ]
+        },
+        {
+          "id": "hey-vey",
+          "text": "vey emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "vey",
+          "replaces": "hey",
+          "sound": "V EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "V"
+          },
+          "at": 1,
+          "also": []
+        },
+        {
+          "id": "hey-way",
+          "text": "way emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "way",
+          "replaces": "hey",
+          "sound": "W EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "W"
+          },
+          "at": 1,
+          "also": [
+            "weigh",
+            "whey",
+            "wei",
+            "waye",
+            "wey",
+            "wy"
+          ]
+        },
+        {
+          "id": "hey-yea",
+          "text": "yea emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "yea",
+          "replaces": "hey",
+          "sound": "Y EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "HH",
+            "new": "Y"
+          },
+          "at": 1,
+          "also": [
+            "yay"
+          ]
+        },
+        {
+          "id": "hey-hah",
+          "text": "hah emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hah",
+          "replaces": "hey",
+          "sound": "HH AA",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "AA"
+          },
+          "at": 2,
+          "also": [
+            "ha"
+          ]
+        },
+        {
+          "id": "hey-huh",
+          "text": "huh emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "huh",
+          "replaces": "hey",
+          "sound": "HH AH",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "AH"
+          },
+          "at": 2,
+          "also": []
+        },
+        {
+          "id": "hey-haw",
+          "text": "haw emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "haw",
+          "replaces": "hey",
+          "sound": "HH AO",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "AO"
+          },
+          "at": 2,
+          "also": [
+            "haugh",
+            "hawe"
+          ]
+        },
+        {
+          "id": "hey-how",
+          "text": "how emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "how",
+          "replaces": "hey",
+          "sound": "HH AW",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "AW"
+          },
+          "at": 2,
+          "also": [
+            "howe",
+            "hao",
+            "hau"
+          ]
+        },
+        {
+          "id": "hey-high",
+          "text": "high emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "high",
+          "replaces": "hey",
+          "sound": "HH AY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "AY"
+          },
+          "at": 2,
+          "also": [
+            "jai",
+            "hye",
+            "heye",
+            "hi",
+            "hy"
+          ]
+        },
+        {
+          "id": "hey-heh",
+          "text": "heh emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "heh",
+          "replaces": "hey",
+          "sound": "HH EH",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "EH"
+          },
+          "at": 2,
+          "also": []
+        },
+        {
+          "id": "hey-her",
+          "text": "her emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "her",
+          "replaces": "hey",
+          "sound": "HH ER",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "ER"
+          },
+          "at": 2,
+          "also": [
+            "hur"
+          ]
+        },
+        {
+          "id": "hey-hee",
+          "text": "hee emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hee",
+          "replaces": "hey",
+          "sound": "HH IY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "IY"
+          },
+          "at": 2,
+          "also": [
+            "he"
+          ]
+        },
+        {
+          "id": "hey-hmm",
+          "text": "hmm emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hmm",
+          "replaces": "hey",
+          "sound": "HH M",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "M"
+          },
+          "at": 2,
+          "also": [
+            "hmmm",
+            "hm"
+          ]
+        },
+        {
+          "id": "hey-whoa",
+          "text": "whoa emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "whoa",
+          "replaces": "hey",
+          "sound": "HH OW",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "OW"
+          },
+          "at": 2,
+          "also": [
+            "hoe",
+            "hoh",
+            "ho"
+          ]
+        },
+        {
+          "id": "hey-hoy",
+          "text": "hoy emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hoy",
+          "replaces": "hey",
+          "sound": "HH OY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "OY"
+          },
+          "at": 2,
+          "also": [
+            "hoi",
+            "hoye"
+          ]
+        },
+        {
+          "id": "hey-who",
+          "text": "who emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "who",
+          "replaces": "hey",
+          "sound": "HH UW",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "EY",
+            "new": "UW"
+          },
+          "at": 2,
+          "also": [
+            "hoo",
+            "hou",
+            "houx",
+            "hu"
+          ]
+        },
+        {
+          "id": "hey-whey",
+          "text": "whey emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "whey",
+          "replaces": "hey",
+          "sound": "HH W EY",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 2,
+            "old": null,
+            "new": "W"
+          },
+          "at": 2,
+          "also": [
+            "hwe"
+          ]
+        },
+        {
+          "id": "hey-hade",
+          "text": "hade emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hade",
+          "replaces": "hey",
+          "sound": "HH EY D",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "D"
+          },
+          "at": 3,
+          "also": [
+            "haid",
+            "heyd",
+            "heyde"
+          ]
+        },
+        {
+          "id": "hey-heyer",
+          "text": "heyer emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "heyer",
+          "replaces": "hey",
+          "sound": "HH EY ER",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "ER"
+          },
+          "at": 3,
+          "also": [
+            "hayer"
+          ]
+        },
+        {
+          "id": "hey-hague",
+          "text": "hague emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hague",
+          "replaces": "hey",
+          "sound": "HH EY G",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "G"
+          },
+          "at": 3,
+          "also": [
+            "haig"
+          ]
+        },
+        {
+          "id": "hey-hage",
+          "text": "hage emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hage",
+          "replaces": "hey",
+          "sound": "HH EY JH",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "JH"
+          },
+          "at": 3,
+          "also": []
+        },
+        {
+          "id": "hey-hake",
+          "text": "hake emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hake",
+          "replaces": "hey",
+          "sound": "HH EY K",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "K"
+          },
+          "at": 3,
+          "also": [
+            "haik"
+          ]
+        },
+        {
+          "id": "hey-hail",
+          "text": "hail emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hail",
+          "replaces": "hey",
+          "sound": "HH EY L",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "L"
+          },
+          "at": 3,
+          "also": [
+            "hale",
+            "haile",
+            "heyl"
+          ]
+        },
+        {
+          "id": "hey-haim",
+          "text": "haim emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "haim",
+          "replaces": "hey",
+          "sound": "HH EY M",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "M"
+          },
+          "at": 3,
+          "also": []
+        },
+        {
+          "id": "hey-hain",
+          "text": "hain emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hain",
+          "replaces": "hey",
+          "sound": "HH EY N",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "N"
+          },
+          "at": 3,
+          "also": [
+            "heyn",
+            "heyne",
+            "hahne",
+            "hane",
+            "hayn",
+            "hayne"
+          ]
+        },
+        {
+          "id": "hey-heyse",
+          "text": "heyse emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "heyse",
+          "replaces": "hey",
+          "sound": "HH EY S",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "S"
+          },
+          "at": 3,
+          "also": []
+        },
+        {
+          "id": "hey-hate",
+          "text": "hate emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hate",
+          "replaces": "hey",
+          "sound": "HH EY T",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "T"
+          },
+          "at": 3,
+          "also": [
+            "haight",
+            "hait"
+          ]
+        },
+        {
+          "id": "hey-haith",
+          "text": "haith emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "haith",
+          "replaces": "hey",
+          "sound": "HH EY TH",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "TH"
+          },
+          "at": 3,
+          "also": []
+        },
+        {
+          "id": "hey-hayes",
+          "text": "hayes emet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "hayes",
+          "replaces": "hey",
+          "sound": "HH EY Z",
+          "spelling": "HH EY",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "Z"
+          },
+          "at": 3,
+          "also": [
+            "haze",
+            "hays",
+            "hase",
+            "hayse",
+            "heys"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "near-emet",
+      "kind": "decoy",
+      "slot_s": 6.0,
+      "source": "tools/bank/nearmiss.py, from pocketsphinx's cmudict-en-us.dict",
+      "note": "the phrase with 'emet' swapped for a word one phone edit from it",
+      "phrases": [
+        {
+          "id": "emet-met",
+          "text": "hey met",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "met",
+          "replaces": "emet",
+          "sound": "M EH T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "delete",
+            "place": 1,
+            "old": "EH",
+            "new": null
+          },
+          "at": 3,
+          "also": [
+            "mette"
+          ]
+        },
+        {
+          "id": "emet-smet",
+          "text": "hey smet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "smet",
+          "replaces": "emet",
+          "sound": "S M EH T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 1,
+            "old": "EH",
+            "new": "S"
+          },
+          "at": 3,
+          "also": []
+        },
+        {
+          "id": "emet-ellette",
+          "text": "hey ellette",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "ellette",
+          "replaces": "emet",
+          "sound": "IH L EH T",
+          "spelling": "IH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "M",
+            "new": "L"
+          },
+          "at": 4,
+          "also": []
+        },
+        {
+          "id": "emet-irette",
+          "text": "hey irette",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "irette",
+          "replaces": "emet",
+          "sound": "IH R EH T",
+          "spelling": "IH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "M",
+            "new": "R"
+          },
+          "at": 4,
+          "also": []
+        },
+        {
+          "id": "emet-yvette",
+          "text": "hey yvette",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "yvette",
+          "replaces": "emet",
+          "sound": "IH V EH T",
+          "spelling": "IH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 2,
+            "old": "M",
+            "new": "V"
+          },
+          "at": 4,
+          "also": []
+        },
+        {
+          "id": "emet-emmott",
+          "text": "hey emmott",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "emmott",
+          "replaces": "emet",
+          "sound": "EH M AH T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 3,
+            "old": "EH",
+            "new": "AH"
+          },
+          "at": 5,
+          "also": []
+        },
+        {
+          "id": "emet-emert",
+          "text": "hey emert",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "emert",
+          "replaces": "emet",
+          "sound": "EH M ER T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 3,
+            "old": "EH",
+            "new": "ER"
+          },
+          "at": 5,
+          "also": [
+            "emmert"
+          ]
+        },
+        {
+          "id": "emet-emmett",
+          "text": "hey emmett",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "emmett",
+          "replaces": "emet",
+          "sound": "EH M IH T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 3,
+            "old": "EH",
+            "new": "IH"
+          },
+          "at": 5,
+          "also": [
+            "emmet",
+            "emmitt",
+            "emmit"
+          ]
+        },
+        {
+          "id": "emet-empt",
+          "text": "hey empt",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "empt",
+          "replaces": "emet",
+          "sound": "EH M P T",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 3,
+            "old": "EH",
+            "new": "P"
+          },
+          "at": 5,
+          "also": [],
+          "other_sounds": [
+            "EH M T"
+          ]
+        },
+        {
+          "id": "emet-emit",
+          "text": "hey emit",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "emit",
+          "replaces": "emet",
+          "sound": "IH M IH T",
+          "spelling": "IH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 3,
+            "old": "EH",
+            "new": "IH"
+          },
+          "at": 5,
+          "also": []
+        },
+        {
+          "id": "emet-imnet",
+          "text": "hey imnet",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "imnet",
+          "replaces": "emet",
+          "sound": "IH M N EH T",
+          "spelling": "IH M EH T",
+          "edit": {
+            "kind": "insert",
+            "place": 3,
+            "old": null,
+            "new": "N"
+          },
+          "at": 5,
+          "also": []
+        },
+        {
+          "id": "emet-ehmen",
+          "text": "hey ehmen",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "ehmen",
+          "replaces": "emet",
+          "sound": "EH M EH N",
+          "spelling": "EH M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 4,
+            "old": "T",
+            "new": "N"
+          },
+          "at": 6,
+          "also": []
+        },
+        {
+          "id": "emet-amen",
+          "text": "hey amen",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "amen",
+          "replaces": "emet",
+          "sound": "EY M EH N",
+          "spelling": "EY M EH T",
+          "edit": {
+            "kind": "substitute",
+            "place": 4,
+            "old": "T",
+            "new": "N"
+          },
+          "at": 6,
+          "also": []
+        },
+        {
+          "id": "emet-aimetti",
+          "text": "hey aimetti",
+          "question": null,
+          "first_sound": null,
+          "ends": ".",
+          "word": "aimetti",
+          "replaces": "emet",
+          "sound": "EY M EH T IY",
+          "spelling": "EY M EH T",
+          "edit": {
+            "kind": "insert",
+            "place": 5,
+            "old": null,
+            "new": "IY"
+          },
+          "at": 7,
+          "also": []
+        }
+      ]
+    },
+    {
+      "id": "control-last",
+      "kind": "wake_pause",
+      "slot_s": 6.0,
+      "source": "generated/phrases.json, group wake",
+      "note": "the wake phrase alone, which should wake it, after the near misses",
+      "phrases": [
+        {
+          "id": "control-2",
+          "text": "hey emet",
+          "question": null,
+          "first_sound": null,
+          "ends": "!"
+        },
+        {
+          "id": "control-3",
+          "text": "hey emet",
+          "question": null,
+          "first_sound": null,
+          "ends": "?"
+        }
+      ]
+    }
+  ]
+}

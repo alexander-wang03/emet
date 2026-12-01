@@ -173,6 +173,11 @@ RULES: tuple[Rule, ...] = (
     Rule(r"\S*python3?(?:\.exe)? -m pip install .*", SKIP, "installs packages"),
     Rule(PY + r" -m venv .*", SKIP, "makes a venv"),
     Rule(PY + r" -m piper\.download_voices .*", SKIP, "downloads a voice model"),
+    Rule(r"curl -LO https://github\.com/k2-fsa/sherpa-onnx/releases/download/kws-models/\S+\.tar\.bz2", SKIP,
+         "downloads the sherpa-onnx keyword model"),
+    Rule(r"echo '[0-9a-f]{64} \S+\.tar\.bz2' \| sha256sum -c", SKIP, "checks the keyword model the reader downloaded"),
+    Rule(r"mkdir -p ~/\.local/share/emet/wake", SKIP, "makes the owner's folder of wake models"),
+    Rule(r"tar xjf \S+\.tar\.bz2 -C ~/\.local/share/emet/wake", SKIP, "unpacks the keyword model the reader downloaded"),
     # The owner's keys.
     Rule(r"mkdir -p ~/\.config/emet", SKIP, "makes the folder of the owner's keys"),
     Rule(r"cat > ~/\.config/emet/keys\.env <<.*", SKIP, "writes the owner's keys file"),
@@ -193,6 +198,9 @@ RULES: tuple[Rule, ...] = (
     Rule(r"python3 tools/bank/(?:record|check)\.py .*", SKIP, "the Pi: the voice bank's copy there"),
     Rule(PY + r" tools/bank/sit\.py .*", SKIP, "plays tones on the laptop's speaker and records on the Pi"),
     Rule(PY + r" tools/bank/(?:check|replay)\.py .*", SKIP, "needs a bank, which is kept outside the repository"),
+    Rule(PY + r" tools/bank/explain\.py .*", SKIP, "reads two replay reports, which need a bank"),
+    Rule(PY + r" tools/bank/nearmiss\.py(?: --check)?", SKIP, "reads pocketsphinx's dictionary and language model"),
+    Rule(PY + r" tools/bank/nearmiss\.py --count .*", SKIP, "needs a built nearmiss set and its replay reports"),
     # The generated bank: its plan prints from the data files in the tree.
     Rule(PY + r" tools/bank/generate\.py --plan(?: --set \S+)?", RUN, "prints the generated bank's plan from "
          "tools/bank/generated/, and needs no voice"),

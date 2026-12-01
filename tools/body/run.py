@@ -71,6 +71,25 @@ outlived the laptop's run, `--nightly-report` reads home the reports
 tools/body/nightly.sh writes each night on the body, and `--budget-table`
 prints a run's budget table without reaching the body.
 
+**A sitting's preparation** (`--sitting-prepare`, ledger L47) puts a pushed
+commit where a sitting runs it, so the maintainer is handed only the steps
+that need a person. It takes the preflight and the lock, and refuses a
+commit no branch or tag holds, as `--commit` does:
+
+    bank        the commit unpacked into ~/emet-ci/sitting/emet, with its
+                record beside it in ~/emet-ci/sitting/source.json, a tree
+                nightly.sh never touches; each of its plans read by
+                record.py --check with the body's python3; it prints the
+                value for tools/bank/sit.py's --tree
+    release     the commit checked out in the maintainer's checkout,
+                ~/Documents/emet, and his venv reinstalled there, pip first
+                from its hashed pin; then `emet validate --verify-drivers`
+                on the reference manifest and soul, which tools/body/
+                sitting.md's turns run
+
+Its record is `prepare.json` with `report.txt`, in
+releases/vX.Y.Z/sitting-prepare/<date>/, away from the merge gate's body/.
+
 **The speaker and the microphone** are used only inside a window the
 maintainer allowed in a reply beforehand (his decision of 2026-10-27), named
 with `--window START END`. Each such step refuses when it would start before
@@ -93,9 +112,12 @@ sync, the install, the audit, the suites, the checks, the bank and the
 budgets come first, and the network cut and the soak after;
 tools/body/README.md has their bounds.
 
-**What it never does.** It changes no git state on either machine, apart from
-its own bare clone at ~/emet-ci/repo.git. It never touches the maintainer's
-checkout or venv on the body (~/Documents/emet). It never reads or prints a
+**What it never does.** It changes no git state on the laptop. On the body it
+changes its own bare clone at ~/emet-ci/repo.git, and the maintainer's
+checkout and venv (~/Documents/emet) in one mode alone: `--sitting-prepare
+release`, which CLAUDE.md allows before a sitting. That mode refuses a
+checkout with changes to a tracked file, and a local branch holding a commit
+the pushed branch does not. It never reads or prints a
 keys file, and every command on the body starts by unsetting each EMET_
 variable, so a key exported in a shell there cannot reach a run, and neither
 can EMET_LIVE_TESTS or the CI-only EMET_VIRTUAL_AUDIO. An unreachable body
@@ -117,6 +139,8 @@ Usage:
     python tools/body/run.py --release 0.5.6 --soak-collect
     python tools/body/run.py --release 0.5.6 --nightly-report
     python tools/body/run.py --release 0.5.6 --budget-table
+    python tools/body/run.py --release 0.5.8 --sitting-prepare bank --commit sixth-list-bank-v1
+    python tools/body/run.py --release 0.5.8 --sitting-prepare release --commit sixth-list-bank-v1
 Exit:   0 every step that ran passed; 1 a step failed; 2 the body run was
         not done: no answer over SSH, refused at preflight, or the code could
         not be synced or installed.
@@ -161,10 +185,12 @@ PACKAGES = ("emet-sdk", "emet-hal", "emet-providers", "emet-engine")
 #: the 4 live vendor tests the maintainer's skips, where 0.5.5's runs skipped
 #: 9. `piper` is
 #: GPL-3.0, imported through its extra and never bundled; the budget's first
-#: chunk on the local path needs it. tools/body/nightly.sh keeps the same line
-#: and the same RUNNER_PIP, so the two share one install key.
-INSTALL = ("emet-sdk[dev]", "emet-hal[dev,audio,wake]", "emet-providers[dev,deepgram,anthropic,openai,piper]",
-           "emet-engine[dev]")
+#: chunk on the local path needs it. `sherpa` is the opt-in wake engine's
+#: (0.5.8), so the release sitting's 3 m wakes on it (0.5.8-D1 (c)) and its
+#: linux-aarch64 goldens have a venv on the body. tools/body/nightly.sh keeps
+#: the same line and the same RUNNER_PIP, so the two share one install key.
+INSTALL = ("emet-sdk[dev]", "emet-hal[dev,audio,wake,sherpa]",
+           "emet-providers[dev,deepgram,anthropic,openai,piper]", "emet-engine[dev]")
 #: The pip the runner's venv is upgraded to before the install line (ledger
 #: L27). The venv's own pip was 25.1.1, with six advisories of its own
 #: (PYSEC-2026-1795, -1796, -2875, -2876, -196 and -3721, pip-audit 2.10.1 on
@@ -172,6 +198,16 @@ INSTALL = ("emet-sdk[dev]", "emet-hal[dev,audio,wake]", "emet-providers[dev,deep
 #: Part of the install's key, so a new pin installs again. nightly.sh holds
 #: the same pin, and a test holds the two keys equal.
 RUNNER_PIP = "pip==26.2"
+#: RUNNER_PIP's two files on PyPI by their sha256, the wheel
+#: (pip-26.2-py3-none-any.whl) and the sdist (pip-26.2.tar.gz): PyPI's JSON
+#: for pip 26.2 lists them, and the downloaded files hash to them (verified
+#: 2026-12-01, ledger L34 F2). pip upgrades itself from this pin with
+#: `--require-hashes`, so a file with other bytes is refused. The hashes stay
+#: out of the install's key, which nightly.sh hashes from the version alone.
+RUNNER_PIP_HASHES = (
+    "sha256:931c303696af6fa3417112103b1cad26890e5a07eccb5b99783700e33f2b8aad",
+    "sha256:2d8542afcc84cdd8e846c2b36b2861fad1da376dd98f8e7113e9108a3c331690",
+)
 CHECKS = ("check_layering.py", "release_check.py", "check_style.py")
 #: In the order they run. The speaker and the microphone come before the
 #: network cut and the soak, so a window is spent on them alone.
@@ -202,6 +238,23 @@ BOOT_S = 20
 REPLAY_LIMIT_S = 300
 #: Added to each hardware step's bound before it is held against the window.
 MARGIN_S = 30
+
+#: `--sitting-prepare`'s two kinds of sitting: the voice bank's, which
+#: tools/bank/sit.py runs from a tree of the runner's, and the release's,
+#: which the maintainer runs by tools/body/sitting.md in his own checkout.
+SITTINGS = ("bank", "release")
+#: The bank sitting's tree, as sit.py's --tree takes it, and its folder under
+#: ~/emet-ci, which holds the tree and its record, `source.json`, side by
+#: side as ~/emet-ci holds `emet` and `source.json`. nightly.sh swaps only
+#: ~/emet-ci/emet, so a sitting run after 03:17 still runs this commit.
+SITTING_TREE = "~/emet-ci/sitting/emet"
+SITTING_DIR = "sitting"
+#: The maintainer's checkout on the body, and the reference manifest and
+#: soul that tools/body/sitting.md's turns run, relative to it.
+CHECKOUT = "~/Documents/emet"
+REFERENCE_PAIR = ("emet-sdk/examples/pi-speakerphone.yaml", "emet-sdk/examples/emet-soul.yaml")
+#: The record a sitting's preparation writes in place of `run.json`.
+PREPARE_FORMAT = "emet-sitting-prepare/1"
 
 MANIFEST = "~/pi-speakerphone.yaml"
 SOUL = "emet-sdk/examples/emet-soul.yaml"
@@ -374,6 +427,13 @@ REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 FETCHABLE = re.compile(r"^~/(?:pi|sitting)-[A-Za-z0-9._-]+\.(?:log|events\.jsonl)$")
 SECRET = re.compile(r"key|env|secret|token", re.IGNORECASE)
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+#: A commit as the body's git prints it, and a ref the runner's clone holds a
+#: commit by: one of the repository's branches or tags, never a pull request.
+#: `refs/remotes/origin/pull/` is the form an older clone that fetched pull
+#: requests keeps (ledger L90), so it is refused here as the fetch's `grep -v`
+#: refuses it.
+SHA = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+HELD_REF = re.compile(r"^refs/(?:remotes/origin/(?!pull/)|tags/)[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 
 #: vcgencmd get_throttled's bits (Raspberry Pi documentation, "get_throttled",
 #: verified 2026-10-27), named as emet_engine/board.py names them for the
@@ -1041,6 +1101,77 @@ def head_blobs(laptop: Laptop) -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------
+# A pushed commit, and the installs
+# --------------------------------------------------------------------------
+
+
+def fetch_script(ref: str, dest: str | None) -> str:
+    """The body's script that fetches the public repository's branches and
+    tags into the runner's bare clone and finds `ref` there.
+
+    It prints `sha=`, `subject=`, a `held=` line for each branch or tag that
+    holds the commit, and `branch=yes` when `ref` names a branch whose tip it
+    is. A commit the repository does not have prints `unknown=yes`, and one
+    only a pull request holds prints `unheld=yes`; each exits 3. Pull
+    requests are never fetched: a pull request is anyone's code, and the
+    body runs it as the maintainer's user, who can read the keys file. With
+    `dest`, a folder in the script's own shell words such as "$CI/incoming",
+    the commit is unpacked there and the files' digest printed."""
+    unpack = "" if dest is None else f"""rm -rf {dest} && mkdir -p {dest}
+$GIT archive --format=tar "$sha" | tar -x -C {dest}
+cd {dest} && echo "digest=$({REMOTE_DIGEST})"
+"""
+    branch = shlex.quote(f"refs/remotes/origin/{ref}")
+    return f"""set -e
+GIT="git -C $CI/repo.git"
+mkdir -p "$CI"
+[ -d "$CI/repo.git" ] || git init -q --bare "$CI/repo.git"
+$GIT fetch -q --prune --no-tags {UPSTREAM} '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+sha=$($GIT rev-parse --verify --quiet {shlex.quote(ref + '^{commit}')} || $GIT rev-parse --verify --quiet {shlex.quote('refs/remotes/origin/' + ref + '^{commit}')} || true)
+[ -n "$sha" ] || {{ echo "unknown=yes"; exit 3; }}
+held=$($GIT for-each-ref --contains "$sha" --format='%(refname)' refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/pull/' || true)
+[ -n "$held" ] || {{ echo "unheld=yes"; exit 3; }}
+echo "sha=$sha"
+echo "subject=$($GIT log -1 --format=%s "$sha")"
+printf '%s\\n' "$held" | sed 's/^/held=/'
+if [ "$($GIT rev-parse --verify --quiet {branch} || true)" = "$sha" ]; then echo "branch=yes"; fi
+""" + unpack
+
+
+def fetch_refusal(done: Result, ref: str) -> str:
+    """Why `fetch_script` did not give a commit to run, or nothing."""
+    if done.value("unknown"):
+        return f"{ref} is not a commit the public repository has"
+    if done.value("unheld"):
+        return f"{ref} is on no branch or tag of the repository; pull requests are not run on the body"
+    if done.code != 0:
+        return f"the fetch exited {done.code}: {done.err.strip()[-200:]}"
+    return ""
+
+
+def pip_pin() -> str:
+    """RUNNER_PIP with its hashes, as one line of a requirements file."""
+    return " ".join([RUNNER_PIP, *(f"--hash={digest}" for digest in RUNNER_PIP_HASHES)])
+
+
+def pip_installs(python: str, log: str, extras: Iterable[str]) -> str:
+    """Bash for the two installs of a venv the runner installs, `python`
+    and `log` in the script's shell words: pip upgraded to RUNNER_PIP from
+    its hashed pin with `--require-hashes`, then the install line of
+    `extras`, each into `log`. The pin is written to "$RUN/pip-pin.txt",
+    since pip reads a hash from a requirements file alone. A failure prints
+    `upgrade=failed` or `pip=failed` and the log's last lines as `tail=`,
+    and exits 6."""
+    quoted = " ".join(f"-e {shlex.quote(e)}" for e in extras)
+    tail = f"tail -n 5 {log} | sed 's/^/tail=/'"
+    return (f"printf '%s\\n' {shlex.quote(pip_pin())} > \"$RUN/pip-pin.txt\"\n"
+            f"{python} -m pip install --disable-pip-version-check -q --require-hashes --upgrade "
+            f"-r \"$RUN/pip-pin.txt\" > {log} 2>&1 || {{ echo \"upgrade=failed\"; {tail}; exit 6; }}\n"
+            f"{python} -m pip install --disable-pip-version-check -q {quoted} >> {log} 2>&1 "
+            f"|| {{ echo \"pip=failed\"; {tail}; exit 6; }}\n")
+
+
+# --------------------------------------------------------------------------
 # Windows, night and the models
 # --------------------------------------------------------------------------
 
@@ -1155,7 +1286,7 @@ LISTENING = re.compile(r"""^(?:(?P<name>.+?) is )?listening for (?:'[^']*'|"[^"]
 ENDED = re.compile(r"^(?:stopped|source ended)\.")
 AUDIO_SECONDS = re.compile(r"^  frames +\d+ +\((\d+(?:\.\d+)?)s of audio\)")
 PROVIDER = re.compile(r"^  (stt|llm|voice|words|answers) +([^\s,]+)")
-SOURCE = re.compile(r"^  (?:source +(\S+)|wake +\S+ on ([^\s,]+))")
+SOURCE = re.compile(r"^  (?:source +(\S+)|wake +.+? on ([^\s,]+),)")
 PROGRAM = re.compile(r"(?:^|[\s/])(emet-listen|emet-talk)(?=\s|$)")
 
 
@@ -2281,55 +2412,38 @@ fi
 
     def sync_commit(self) -> Step:
         """Fetch the repository's branches and tags, and take the commit only
-        when one of them holds it.
-
-        Pull requests are never fetched. A pull request is anyone's code, and
-        the body runs it as the maintainer's user, who can read the keys
-        file; a commit reached only through one, or through a ref an older
-        clone kept, is refused."""
+        when one of them holds it (`fetch_script`); a commit reached only
+        through a pull request, or through a ref an older clone kept, is
+        refused."""
         ref = self.args.commit
-        body = f"""set -e
-GIT="git -C $CI/repo.git"
-mkdir -p "$CI"
-[ -d "$CI/repo.git" ] || git init -q --bare "$CI/repo.git"
-$GIT fetch -q --prune --no-tags {UPSTREAM} '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
-sha=$($GIT rev-parse --verify --quiet {shlex.quote(ref + '^{commit}')} || $GIT rev-parse --verify --quiet {shlex.quote('refs/remotes/origin/' + ref + '^{commit}')} || true)
-[ -n "$sha" ] || {{ echo "unknown=yes"; exit 3; }}
-held=$($GIT for-each-ref --contains "$sha" --format='%(refname)' refs/remotes/origin refs/tags | grep -v '^refs/remotes/origin/pull/' || true)
-[ -n "$held" ] || {{ echo "unheld=yes"; exit 3; }}
-echo "sha=$sha"
-echo "subject=$($GIT log -1 --format=%s "$sha")"
-rm -rf "$CI/incoming" && mkdir -p "$CI/incoming"
-$GIT archive --format=tar "$sha" | tar -x -C "$CI/incoming"
-cd "$CI/incoming" && echo "digest=$({REMOTE_DIGEST})"
-"""
-        done = self.remote.run(marked("fetch", body), timeout=900)
-        if done.value("unknown"):
-            return Step("sync", "failed", f"{ref} is not a commit the public repository has")
-        if done.value("unheld"):
-            return Step("sync", "failed", f"{ref} is on no branch or tag of the repository; "
-                                          "pull requests are not run on the body")
-        if done.code != 0:
-            return Step("sync", "failed", f"the fetch exited {done.code}: {done.err.strip()[-200:]}")
+        done = self.remote.run(marked("fetch", fetch_script(ref, '"$CI/incoming"')), timeout=900)
+        refusal = fetch_refusal(done, ref)
+        if refusal:
+            return Step("sync", "failed", refusal)
         self.source = {"kind": "pushed commit", "ref": ref, "head": done.value("sha"),
                        "subject": done.value("subject"), "upstream": UPSTREAM, "digest": done.value("digest")}
         return self.swap(done.value("digest"))
 
-    def swap(self, digest: str) -> Step:
+    def swap(self, digest: str, *, base: str = "$CI", marker: str = "swap", name: str = "sync") -> Step:
+        """Move the tree unpacked in `base`/incoming to `base`/emet when the
+        body's digest of it is `digest`, and write `self.source` beside it as
+        `base`/source.json. `base` is "$CI", the runner's tree, or
+        "$CI/sitting", a bank sitting's."""
         record = json.dumps(self.source, sort_keys=True)
-        body = f"""cd "$CI/incoming" || exit 3
+        body = f"""B="{base}"
+cd "$B/incoming" || exit 3
 got=$({REMOTE_DIGEST})
 echo "digest=$got"
 [ "$got" = {shlex.quote(digest)} ] || exit 4
-cd "$CI" && rm -rf "$CI/emet" && mv "$CI/incoming" "$CI/emet"
-printf '%s\\n' {shlex.quote(record)} > "$CI/source.json"
+cd "$B" && rm -rf "$B/emet" && mv "$B/incoming" "$B/emet"
+printf '%s\\n' {shlex.quote(record)} > "$B/source.json"
 echo "swapped=yes"
 """
-        done = self.remote.run(marked("swap", body), timeout=300)
+        done = self.remote.run(marked(marker, body), timeout=300)
         if done.value("swapped") != "yes":
-            return Step("sync", "failed", f"the body's digest {done.value('digest')[:12] or 'none'} is not the "
-                                          f"tree's {digest[:12]}; the tree was not swapped in")
-        return Step("sync", "passed", f"{self.source.get('files', 'all')} files, digest {digest[:12]} on both machines",
+            return Step(name, "failed", f"the body's digest {done.value('digest')[:12] or 'none'} is not the "
+                                        f"tree's {digest[:12]}; the tree was not swapped in")
+        return Step(name, "passed", f"{self.source.get('files', 'all')} files, digest {digest[:12]} on both machines",
                     details=self.source)
 
     def read_source(self) -> None:
@@ -2345,18 +2459,17 @@ echo "swapped=yes"
     def install(self) -> Step:
         # The provider extras, piper among them, are in every install now, so
         # --voice piper needs no other line and never reinstalls. pip itself
-        # is upgraded first (ledger L27), and its pin is part of the key.
+        # is upgraded first (ledger L27), from its hashed pin (L34 F2), and
+        # its version is part of the key.
         extras = list(INSTALL)
-        quoted = " ".join(f"-e {shlex.quote(e)}" for e in extras)
+        installs = pip_installs('"$PY"', '"$RUN/install.txt"', extras)
         body = f"""cd "$CI/emet" || exit 3
 key=$( {{ printf '%s\\n' {shlex.quote(' '.join([*extras, RUNNER_PIP]))}; cat {' '.join(p + '/pyproject.toml' for p in PACKAGES)}; }} | sha256sum | cut -c1-64)
 echo "key=$key"
 if [ ! -x "$PY" ]; then python3 -m venv "$CI/.venv" || exit 5; echo "venv=made"; fi
 if [ "$(cat "$CI/installed.key" 2>/dev/null)" != "$key" ]; then
   rm -f "$CI/installed.key"
-  "$PY" -m pip install --disable-pip-version-check -q --upgrade {shlex.quote(RUNNER_PIP)} > "$RUN/install.txt" 2>&1 || {{ echo "upgrade=failed"; tail -n 5 "$RUN/install.txt" | sed 's/^/tail=/'; exit 6; }}
-  "$PY" -m pip install --disable-pip-version-check -q {quoted} >> "$RUN/install.txt" 2>&1 || {{ echo "pip=failed"; tail -n 5 "$RUN/install.txt" | sed 's/^/tail=/'; exit 6; }}
-  echo "$key" > "$CI/installed.key"
+{installs}  echo "$key" > "$CI/installed.key"
   echo "installed=yes"
 else
   echo "installed=no"
@@ -3205,12 +3318,16 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
     # ------------------------------------------------------------- collect
 
     def output_dir(self) -> Path:
+        """releases/vX.Y.Z/body/<date>/, or for a sitting's preparation
+        releases/vX.Y.Z/sitting-prepare/<date>/, which the merge gate never
+        reads as a body run; `-2`, `-3` and on for a second of the day."""
         if self.args.out:
             return Path(self.args.out)
-        base = TOP / "releases" / f"v{self.args.release}" / "body"
+        folder, record = ("sitting-prepare", "prepare.json") if self.args.sitting_prepare else ("body", "run.json")
+        base = TOP / "releases" / f"v{self.args.release}" / folder
         day = self.started.strftime("%Y-%m-%d")
         candidate, n = base / day, 2
-        while (candidate / "run.json").exists():
+        while (candidate / record).exists():
             candidate, n = base / f"{day}-{n}", n + 1
         return candidate
 
@@ -3374,6 +3491,257 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
                 found.append((f"{self.args.host}:~/{Path(name.strip()).name}", text))
         return found
 
+    # ----------------------------------------------- a sitting's preparation
+
+    def prepare_sitting(self) -> int:
+        """`--sitting-prepare bank|release` (L47): the preflight and the lock,
+        then the commit put where the sitting runs it. Exit 0 when the
+        sitting is ready, 1 when the code is in place and a check of it
+        failed, 2 when the code is not in place."""
+        stopped = self.begin()
+        if stopped is not None:
+            return stopped
+        try:
+            if self.args.sitting_prepare == "bank":
+                return self.prepare_bank()
+            return self.prepare_release()
+        except Unreachable as exc:
+            return self.not_done(f"the body stopped answering over SSH ({exc})")
+
+    def prepare_bank(self) -> int:
+        """The bank sitting's tree: the commit unpacked into SITTING_TREE with
+        its record beside it, then each plan read by record.py --check."""
+        ref = self.args.commit
+        start = time.monotonic()
+        dest = f'"$CI/{SITTING_DIR}/incoming"'
+        done = self.remote.run(marked("sitting-fetch", fetch_script(ref, dest)), timeout=900)
+        refusal = fetch_refusal(done, ref)
+        if refusal:
+            self.add(Step("sitting-tree", "failed", refusal, time.monotonic() - start))
+            return self.not_done(f"the commit did not reach {SITTING_TREE}")
+        digest = done.value("digest")
+        self.source = {"kind": "sitting tree", "sitting": "bank", "release": self.args.release, "ref": ref,
+                       "head": done.value("sha"), "subject": done.value("subject"), "upstream": UPSTREAM,
+                       "digest": digest, "prepared": self.started.isoformat(timespec="seconds")}
+        tree = self.swap(digest, base=f"$CI/{SITTING_DIR}", marker="sitting-swap", name="sitting-tree")
+        tree.seconds = time.monotonic() - start
+        self.add(tree)
+        if tree.status != "passed":
+            return self.not_done(f"the commit did not reach {SITTING_TREE}")
+        tree.reason = f"{ref} at {self.source['head'][:7]} in {SITTING_TREE}, digest {digest[:12]}"
+        plans = self.add(self.check_plans())
+        if plans.status != "passed":
+            self.verdict = f"sitting not ready: the tree is in {SITTING_TREE}, and {plans.reason}"
+            return 1
+        self.verdict = (f"sitting prepared: {ref} at {self.source['head'][:7]} in {SITTING_TREE}; "
+                        f"sit.py --tree '{SITTING_TREE}'")
+        return 0
+
+    def check_plans(self) -> Step:
+        """Each plan of the sitting's tree read by record.py --check with the
+        body's python3, as sit.py's prompter runs record.py, so a plan the
+        body cannot read is found before the maintainer sits. --check
+        records nothing, opens no device and reads no bank."""
+        start = time.monotonic()
+        body = f"""cd "$CI/{SITTING_DIR}/emet" || exit 3
+if [ ! -f tools/bank/record.py ]; then echo "missing=tools/bank/record.py"; exit 0; fi
+for p in tools/bank/plans/*.json; do
+  [ -f "$p" ] || continue
+  out=$(timeout 60 python3 tools/bank/record.py "$p" --check < /dev/null 2>&1); code=$?
+  echo "plan=$p"
+  echo "plan_code=$code"
+  echo "plan_first=$(printf '%s\\n' "$out" | sed -n '/./{{p;q;}}')"
+  echo "plan_last=$(printf '%s\\n' "$out" | sed '/^$/d' | tail -n 1)"
+done
+"""
+        done = self.remote.run(marked("sitting-plans", body), timeout=600)
+        seconds = time.monotonic() - start
+        if done.value("missing"):
+            return Step("plans", "failed", "the commit has no tools/bank/record.py, which sit.py runs", seconds)
+        values = done.values()
+        names, codes = values.get("plan", []), values.get("plan_code", [])
+        firsts, lasts = values.get("plan_first", []), values.get("plan_last", [])
+        if done.code != 0 or not names or not len(names) == len(codes) == len(firsts) == len(lasts):
+            why = (f"the plans were not read (exit {done.code}): {done.err.strip()[-200:]}" if done.code != 0
+                   else "the commit has no plan in tools/bank/plans/")
+            return Step("plans", "failed", why, seconds)
+        plans = [{"plan": name, "code": code, "said": first if code == "0" else last}
+                 for name, code, first, last in zip(names, codes, firsts, lasts)]
+        bad = [p for p in plans if p["code"] != "0"]
+        if bad:
+            why = "; ".join(f"{p['plan']} exit {p['code']}: {p['said']}" for p in bad[:3])
+            return Step("plans", "failed", f"record.py --check refused {len(bad)} plan(s): {why}", seconds,
+                        {"plans": plans})
+        return Step("plans", "passed", f"{len(plans)} plan(s) read by record.py --check with the body's python3",
+                    seconds, {"plans": plans})
+
+    def prepare_release(self) -> int:
+        """The release sitting's checkout: the commit checked out in CHECKOUT,
+        the maintainer's venv reinstalled, then the reference manifest and
+        soul validated with every driver they name installed."""
+        ref = self.args.commit
+        start = time.monotonic()
+        done = self.remote.run(marked("sitting-fetch", fetch_script(ref, None)), timeout=900)
+        refusal = fetch_refusal(done, ref)
+        sha = done.value("sha")
+        held = [name for name in done.values().get("held", []) if HELD_REF.match(name)]
+        if not refusal and not (SHA.match(sha) and held):
+            refusal = f"the fetch named no whole commit and no branch or tag holding {ref}"
+        if refusal:
+            self.add(Step("checkout", "failed", refusal, time.monotonic() - start))
+            return self.not_done(f"the commit was not checked out in {CHECKOUT}")
+        branch = done.value("branch") == "yes"
+        self.source = {"kind": "maintainer's checkout", "sitting": "release", "release": self.args.release,
+                       "ref": ref, "head": sha, "subject": done.value("subject"), "upstream": UPSTREAM,
+                       "branch": ref if branch else None, "prepared": self.started.isoformat(timespec="seconds")}
+        checkout = self.add(self.checkout(ref, sha, held[0], branch))
+        checkout.seconds = time.monotonic() - start
+        if checkout.status != "passed":
+            return self.not_done(f"the commit was not checked out in {CHECKOUT}")
+        install = self.add(self.reinstall())
+        if install.status != "passed":
+            return self.not_done(f"the venv in {CHECKOUT} was not reinstalled")
+        validate = self.add(self.validate_pair())
+        where = f"{CHECKOUT} on {checkout.details['after']} at {sha[:7]}"
+        if validate.status != "passed":
+            self.verdict = f"sitting not ready: {where}, reinstalled, and {validate.reason}"
+            return 1
+        self.verdict = (f"sitting prepared: {where}, reinstalled with {install.details['versions'][0]} and pip "
+                        f"{install.details['pip'] or 'unread'}; the turns are tools/body/sitting.md's")
+        return 0
+
+    def checkout(self, ref: str, sha: str, held: str, branch: bool) -> Step:
+        """The commit checked out in the maintainer's checkout, its objects
+        fetched from the runner's clone, which has just fetched them.
+
+        A branch is checked out as itself: created at the commit, or moved
+        forward to it, and set to follow origin's. A tag or a commit is
+        checked out detached. Nothing of the maintainer's is lost: a change
+        to a tracked file refuses the checkout, a local branch holding a
+        commit the pushed one does not refuses it, a detached HEAD at a
+        commit no branch or tag holds refuses it before anything is fetched,
+        and git refuses to overwrite an untracked file, an ignored one
+        included (`--no-overwrite-ignore`)."""
+        q = shlex.quote
+        local, tracking = f"refs/heads/{ref}", f"refs/remotes/origin/{ref}"
+        mirrored = f"+{tracking}:{tracking}"
+        refused = 'tail -n 3 "$RUN/checkout.txt" | sed "s/^/tail=/"'
+        if branch:
+            fetch = f'git fetch -q --no-tags "$CI/repo.git" {q(mirrored)}'
+            move = (f"if git show-ref --verify --quiet {q(local)}; then\n"
+                    f'  git merge-base --is-ancestor {q(local)} {q(sha)} || {{ echo "state=diverged"; exit 3; }}\n'
+                    f"fi\n"
+                    f'git checkout -q --no-overwrite-ignore -B {q(ref)} {q(sha)} 2> "$RUN/checkout.txt" '
+                    f'|| {{ echo "state=checkout"; {refused}; exit 3; }}\n'
+                    f"git branch -q --set-upstream-to={q('origin/' + ref)} {q(ref)} 2>/dev/null || true\n")
+        else:
+            fetch = f'git fetch -q --no-tags "$CI/repo.git" {q(held)}'
+            move = (f'git checkout -q --no-overwrite-ignore --detach {q(sha)} 2> "$RUN/checkout.txt" '
+                    f'|| {{ echo "state=checkout"; {refused}; exit 3; }}\n')
+        body = f"""cd {q(remote_path(CHECKOUT, self.home, self.tree))} 2>/dev/null || {{ echo "state=no-checkout"; exit 3; }}
+[ -d .git ] || {{ echo "state=no-git"; exit 3; }}
+dirty=$(git status --porcelain --untracked-files=no) || {{ echo "state=no-status"; exit 3; }}
+if [ -n "$dirty" ]; then echo "state=dirty"; printf '%s\\n' "$dirty" | head -n 5 | sed 's/^/dirty=/'; exit 3; fi
+echo "before=$(git symbolic-ref -q --short HEAD || echo detached)"
+here=$(git rev-parse HEAD)
+echo "before_head=$here"
+if ! git symbolic-ref -q HEAD > /dev/null && [ "$here" != {q(sha)} ] \\
+   && [ -z "$(git for-each-ref --contains "$here" --count=1 --format=held refs/heads refs/remotes refs/tags)" ] \\
+   && [ -z "$(git -C "$CI/repo.git" for-each-ref --contains "$here" --count=1 --format=held refs/remotes/origin refs/tags 2>/dev/null)" ]; then
+  echo "state=detached-own"; echo "own=$(git log -1 --format='%h %s' HEAD)"; exit 3
+fi
+{fetch} 2> "$RUN/checkout.txt" || {{ echo "state=fetch"; {refused}; exit 3; }}
+git cat-file -e {q(sha + '^{commit}')} || {{ echo "state=no-commit"; exit 3; }}
+{move}echo "after=$(git symbolic-ref -q --short HEAD || echo detached)"
+echo "head=$(git rev-parse HEAD)"
+"""
+        done = self.remote.run(self.script("sitting-checkout", body), timeout=300)
+        state = done.value("state")
+        tail = " / ".join(done.values().get("tail", [])) or done.err.strip()[-200:]
+        details = {"before": done.value("before"), "before_head": done.value("before_head"),
+                   "after": done.value("after"), "head": done.value("head")}
+        if state or done.code != 0 or details["head"] != sha:
+            dirty = done.values().get("dirty", [])
+            why = {
+                "no-checkout": f"{CHECKOUT} is not on the body",
+                "no-git": f"{CHECKOUT} is not a git checkout",
+                "no-status": f"git status failed in {CHECKOUT}",
+                "dirty": f"{CHECKOUT} has changes to tracked files, which a checkout could lose: "
+                         + "; ".join(line.strip() for line in dirty[:3]),
+                "fetch": f"the commit could not be fetched from the runner's clone: {tail}",
+                "no-commit": f"{sha[:7]} did not reach {CHECKOUT}",
+                "diverged": f"the local branch {ref} holds a commit origin's {ref} does not, so it was left as it was",
+                "detached-own": f"{CHECKOUT} is detached at {done.value('own') or 'a commit'}, which no branch or tag "
+                                f"holds, so it was left as it was; a checkout would leave that commit to the reflog",
+                "checkout": f"git checkout refused: {tail}",
+            }.get(state, f"the checkout ended on {details['head'][:7] or 'no commit'} where {sha[:7]} was asked "
+                         f"(exit {done.code})" + (f": {tail}" if tail else ""))
+            return Step("checkout", "failed", why, details=details)
+        return Step("checkout", "passed", f"{CHECKOUT} on {details['after']} at {sha[:7]} "
+                                          f"({self.source.get('subject', '')}), from {details['before']}",
+                    details=details)
+
+    def reinstall(self) -> Step:
+        """The maintainer's venv installed from his checkout as the runner's
+        is: pip from its hashed pin, then the install line. It runs every
+        time, since an editable install takes up a new entry point only when
+        it is installed again, and the venv's metadata must then name the
+        versions the checkout's four pyproject.toml files declare."""
+        start = time.monotonic()
+        where = shlex.quote(remote_path(CHECKOUT, self.home, self.tree))
+        packages = " ".join(PACKAGES)
+        installs = pip_installs('"$V/bin/python"', '"$RUN/sitting-install.txt"', INSTALL)
+        body = f"""cd {where} || exit 3
+V={where}/.venv
+if [ ! -x "$V/bin/python" ]; then python3 -m venv "$V" || exit 5; echo "venv=made"; fi
+{installs}echo "pip_version=$("$V/bin/python" -m pip --version --disable-pip-version-check 2>/dev/null | cut -d' ' -f2)"
+"$V/bin/python" -c "import emet_sdk, emet_hal, emet_providers, emet_engine as e; print('versions=' + ' '.join(m.__version__ for m in (emet_sdk, emet_hal, emet_providers, e)))"
+echo "declared=$(for p in {packages}; do sed -n 's/^version = "\\(.*\\)"$/\\1/p' "$p/pyproject.toml" | head -n 1; done | tr '\\n' ' ')"
+"""
+        done = self.remote.run(self.script("sitting-install", body), timeout=2400)
+        seconds = time.monotonic() - start
+        versions, declared = done.value("versions").split(), done.value("declared").split()
+        pip = done.value("pip_version") or None
+        details = {"versions": versions, "declared": declared, "extras": list(INSTALL), "pip": pip,
+                   "venv_made": done.value("venv") == "made"}
+        if done.code != 0 or not versions:
+            tail = " / ".join(done.values().get("tail", [])) or done.err.strip()[-200:]
+            why = (f"{RUNNER_PIP} could not be installed from its hashed pin (exit {done.code}): {tail}"
+                   if done.value("upgrade") == "failed" else f"the install exited {done.code}: {tail}")
+            return Step("install", "failed", why, seconds, details)
+        if len(declared) != len(PACKAGES) or versions != declared:
+            return Step("install", "failed", f"the venv names {' '.join(versions)} where the checkout declares "
+                                             f"{' '.join(declared) or 'nothing'}", seconds, details)
+        return Step("install", "passed", f"versions {' '.join(versions)}, as declared; pip {pip or 'unread'}"
+                                         + ("; the venv was made" if details["venv_made"] else ""), seconds, details)
+
+    def validate_pair(self) -> Step:
+        """`emet validate --verify-drivers` on the reference manifest and
+        soul with the maintainer's venv, the pair sitting.md's turns run:
+        every driver the manifest names must be installed, as the engine
+        needs at boot. emet-talk must be in the venv too."""
+        start = time.monotonic()
+        where = shlex.quote(remote_path(CHECKOUT, self.home, self.tree))
+        body = f"""cd {where} || exit 3
+V={where}/.venv
+[ -x "$V/bin/emet-talk" ] && echo "talk=yes"
+"$V/bin/emet" validate --verify-drivers {' '.join(REFERENCE_PAIR)} > "$RUN/sitting-validate.txt" 2>&1
+echo "code=$?"
+sed 's/^/said=/' "$RUN/sitting-validate.txt" | head -n 20
+"""
+        done = self.remote.run(self.script("sitting-validate", body), timeout=300)
+        seconds = time.monotonic() - start
+        said = done.values().get("said", [])
+        details = {"code": done.value("code"), "said": said}
+        if done.value("talk") != "yes":
+            return Step("validate", "failed", f"emet-talk is not in the venv of {CHECKOUT}", seconds, details)
+        if done.value("code") != "0":
+            problem = next((line.strip() for line in said if line.strip().startswith(("FAIL", "x "))), "")
+            return Step("validate", "failed", f"emet validate --verify-drivers exited {done.value('code') or 'unread'}"
+                                              + (f": {problem}" if problem else ""), seconds, details)
+        return Step("validate", "passed", f"emet validate --verify-drivers: {', '.join(REFERENCE_PAIR)} ok; "
+                                          "emet-talk is there", seconds, details)
+
     # ---------------------------------------------------------------- run
 
     @property
@@ -3393,12 +3761,16 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
         try:
             if self.args.soak_collect:
                 return self.soak_collect()
+            if self.args.sitting_prepare:
+                return self.prepare_sitting()
             return self._run()
         finally:
             self.release_lock()
             self.write()
 
-    def _run(self) -> int:
+    def begin(self) -> int | None:
+        """The preflight, then the lock: the exit code when the run stops
+        at either, and None when it goes on holding the lock."""
         try:
             refusal = self.run_preflight()
         except Unreachable as exc:
@@ -3409,8 +3781,15 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
         self.add(Step("preflight", "passed", self.board_line(), details=self.preflight))
         try:
             refusal = self.take_lock()
-            if refusal:
-                return self.not_done(refusal)
+        except Unreachable as exc:
+            return self.not_done(f"the body stopped answering over SSH ({exc})")
+        return self.not_done(refusal) if refusal else None
+
+    def _run(self) -> int:
+        stopped = self.begin()
+        if stopped is not None:
+            return stopped
+        try:
             if "sync" in self.wanted:
                 if self.sync().status != "passed":
                     return self.not_done("the code under test did not reach the body")
@@ -3473,6 +3852,8 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
     # -------------------------------------------------------------- report
 
     def report(self) -> str:
+        if self.args.sitting_prepare:
+            return self.prepare_report()
         lines = [f"body run on {self.args.host}, started {self.started:%Y-%m-%d %H:%M:%S} (laptop clock)"]
         if self.preflight:
             lines.append(f"  board    {self.preflight.get('uptime', '')} (the body's clock, "
@@ -3570,6 +3951,30 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
         lines.append(self.verdict)
         return "\n".join(lines)
 
+    def prepare_report(self) -> str:
+        """`report.txt` of a sitting's preparation: the board, the commit, each
+        step, the plans record.py read, and for a bank sitting the tree to
+        hand sit.py."""
+        lines = [f"sitting preparation ({self.args.sitting_prepare}) on {self.args.host}, started "
+                 f"{self.started:%Y-%m-%d %H:%M:%S} (laptop clock)"]
+        if self.preflight:
+            lines.append(f"  board    {self.board_line()}")
+        if self.source.get("head"):
+            lines.append(f"  commit   {self.args.commit} at {self.source['head'][:7]} ({self.source.get('subject', '')})")
+        lines.append("")
+        lines.append(f"  {'step':<15} {'status':<8} {'s':>6}  detail")
+        for step in self.steps:
+            lines.append(f"  {step.name:<15} {step.status:<8} {step.seconds:>6.0f}  {step.reason}")
+            for plan in step.details.get("plans", []) if step.name == "plans" else []:
+                lines.append(f"  {'':<15} {'':<8} {'':>6}    {plan['plan']}: {plan['said']}")
+        tree = next((s for s in self.steps if s.name == "sitting-tree" and s.status == "passed"), None)
+        if tree is not None:
+            lines.append("")
+            lines.append(f"  sit.py   --tree '{SITTING_TREE}'")
+        lines.append("")
+        lines.append(self.verdict)
+        return "\n".join(lines)
+
     def write(self) -> None:
         text = self.report()
         print(text)
@@ -3579,6 +3984,24 @@ sed 's/\\x1b\\[[0-9;?]*[A-Za-z]//g' "$RUN/{name}.typescript" | tr '\\r' '\\n' | 
                 self.out_dir.mkdir(parents=True, exist_ok=True)
             except OSError:
                 return
+        if self.args.sitting_prepare:
+            prepared = {
+                "format": PREPARE_FORMAT,
+                "started": self.started.isoformat(timespec="seconds"),
+                "ended": self.clock().isoformat(timespec="seconds"),
+                "host": self.args.host,
+                "release": self.args.release,
+                "sitting": self.args.sitting_prepare,
+                "ref": self.args.commit,
+                "where": SITTING_TREE if self.args.sitting_prepare == "bank" else CHECKOUT,
+                "preflight": self.preflight,
+                "source": self.source,
+                "steps": [vars(s) for s in self.steps],
+                "verdict": self.verdict,
+            }
+            (self.out_dir / "prepare.json").write_text(json.dumps(prepared, indent=2) + "\n", encoding="utf-8")
+            (self.out_dir / "report.txt").write_text(text + "\n", encoding="utf-8")
+            return
         record = {
             "format": FORMAT,
             "started": self.started.isoformat(timespec="seconds"),
@@ -3713,6 +4136,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     what.add_argument("--budget-table", nargs="?", const="", metavar="RUN_JSON",
                       help="print the budget table of the plan's section 3 from a run.json (the newest with budgets "
                            "under releases/vX.Y.Z/body/ when none is named); the body is not reached")
+    parser.add_argument("--sitting-prepare", choices=SITTINGS,
+                        help="with --commit REF, put that pushed commit where a sitting runs it and run no step: "
+                             f"bank unpacks it into {SITTING_TREE} for tools/bank/sit.py's --tree and reads each "
+                             f"plan with record.py --check; release checks it out in {CHECKOUT}, reinstalls the "
+                             "venv there and validates the reference manifest and soul")
     parser.add_argument("--soak", type=bounded_int(SOAK_MIN, SOAK_MAX), metavar="MINUTES",
                         help=f"add the soak: the bank's recordings at real time through one emet-listen for "
                              f"MINUTES, {SOAK_MIN} to {SOAK_MAX} ({SOAK_MINUTES['patch']} for a patch, "
@@ -3762,6 +4190,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.commit and re.match(r"(?:refs/)?pulls?/", args.commit):
         parser.error(f"--commit {args.commit!r} names a pull request; the body runs the repository's "
                      "own branches and tags")
+    if args.sitting_prepare is not None:
+        if not args.commit:
+            parser.error("--sitting-prepare takes --commit REF, a branch, tag or commit of the public repository")
+        given = [flag for flag, value in (("--steps", args.steps), ("--window", args.window),
+                                          ("--soak", args.soak is not None), ("--netcut", args.netcut is not None),
+                                          ("--fetch", args.fetch), ("--allow-night", args.allow_night))
+                 if value]
+        if given:
+            parser.error(f"--sitting-prepare runs no step, so it takes no {', '.join(given)}")
     if args.steps and set(args.steps) - set(STEPS):
         parser.error(f"--steps names {sorted(set(args.steps) - set(STEPS))}; the steps are {', '.join(STEPS)}")
     for step, flag in (("soak", "soak"), ("netcut", "netcut")):

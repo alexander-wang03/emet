@@ -24,6 +24,16 @@ read 2026-10-27): bits 0 to 3 are under-voltage, Arm frequency capped,
 throttled and the soft temperature limit as they are now, and bits 16 to 19
 are the same four as "has occurred". The documentation does not say how
 long "has occurred" lasts; the sample's comment says until reboot.
+
+**The capture controls** (AF1 stage 1 of 0.5.8). A recording made with the
+microphone's automatic gain control on and one made with it off are
+different evidence, and the voice bank's manifests already say which
+(`capture_level`, written by `tools/bank/record.py`). `--stats` reads the
+capture controls of every sound card that has one, once before the session
+starts and once at the footer, and prints them after the `board` lines in
+the manifest's own words, so a run's footer and a recording's manifest can
+be compared as text. A replay names no card and prints none. `amixer`
+reads the mixer only and opens no audio stream.
 """
 
 from __future__ import annotations
@@ -33,16 +43,26 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 __all__ = [
+    "AMIXER_TIMEOUT_S",
+    "ASOUND_CARDS",
     "BoardReading",
+    "CaptureReading",
     "VCGENCMD_TIMEOUT_S",
+    "capture_controls",
+    "capture_lines",
+    "find_amixer",
     "find_vcgencmd",
     "footer_lines",
+    "has_capture_control",
+    "list_cards",
     "load_average",
     "parse_reading",
     "read_board",
+    "read_capture",
     "throttle_names",
 ]
 
@@ -238,3 +258,180 @@ def _during(start: BoardReading, end: BoardReading) -> str | None:
         return "no throttle flag set"
     names = throttle_names(((before | after) & NOW_MASK) | (after & ~before))
     return ", ".join(names) if names else f"the flags went from {before:#x} to {after:#x}"
+
+
+# ------------------------------------------------------------ the capture controls
+
+#: Where Linux lists its sound cards, two lines a card, the first as
+#: ` 3 [Device         ]: USB-Audio - USB PnP Sound Device`. A machine with
+#: no ALSA has no such file, and one with no card holds
+#: `--- no soundcards ---`.
+ASOUND_CARDS = Path("/proc/asound/cards")
+
+#: How long one `amixer` call may take before its card is given up as
+#: unknown. `read_capture()`, the card list and one `amixer -c N scontents`
+#: for each of the reference body's four cards, took a median 9.77 ms and at
+#: most 10.80 ms on the reference body (Raspberry Pi 5, Python 3.13.5, amixer
+#: 1.2.14, 20 readings at a load of 2.28, 2026-12-01, in
+#: `releases/v0.5.8/reports/A9-logs/` outside the repository), so the limit
+#: only stops a mixer that does not answer.
+AMIXER_TIMEOUT_S = 2.0
+
+_CARD = re.compile(r"^ *(\d+) \[([^\]\s]+) *\]:", re.MULTILINE)
+
+#: A control amixer says can capture. The capability names are amixer's
+#: (`show_selem` in alsa-utils' `amixer/amixer.c`, GPL-2.0-or-later by its
+#: header, read 2026-12-01; the output is parsed and no code of it is used):
+#: `cvolume`, `cswitch` and `cenum` are a capture volume, switch and
+#: enumeration, and `Capture channels:` is printed for a control with a
+#: capture volume or switch. An enumeration prints `Items:` and `ItemN:`
+#: lines and no channel line, so a card whose only capture control is one,
+#: an input source, has no level or switch value to show.
+_CAPTURE = re.compile(r"^\s+(?:Capabilities:.*\bc(?:volume|switch|enum)\b|Capture channels:)", re.MULTILINE)
+
+#: Runs `amixer -c CARD scontents` and returns what it printed, or None when
+#: it failed or took too long.
+AmixerRunner = Callable[[int], "str | None"]
+
+
+@dataclass(frozen=True)
+class CaptureReading:
+    """One sound card's capture controls, as `amixer` gave them.
+
+    `card` is the card's number and `name` its id, the word between the
+    brackets of `/proc/asound/cards` that `plughw:CARD=Device` names.
+    `controls` is the manifest's `capture_level` text, `Mic: Capture 16
+    [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]`, or None when
+    there is none. `answered` says which None it is: False when `amixer`
+    gave no reading for the card, True when it read the card and printed no
+    level or switch value, as for a card whose only capture control is an
+    enumeration. `tools/bank/record.py` writes None for both.
+    """
+
+    card: int
+    name: str
+    controls: str | None
+    answered: bool = True
+
+    @property
+    def label(self) -> str:
+        return f"card {self.card} ({self.name})"
+
+
+def list_cards(text: str) -> list[tuple[int, str]]:
+    """Each card's number and id from the text of `/proc/asound/cards`, in
+    the file's order."""
+    return [(int(m.group(1)), m.group(2)) for m in _CARD.finditer(text)]
+
+
+def capture_controls(scontents: str) -> str | None:
+    """A card's controls as `amixer -c CARD scontents` printed them, in the
+    manifest's `capture_level` form, or None when it printed no value.
+
+    Ported from `read_capture_level` in `tools/bank/record.py` (lines 880 to
+    887 at 0.5.7), since the engine cannot import the tools: each control's
+    `Mono`, `Front Left` and `Front Right` values, as `Name: value`, joined
+    by `; `. The same text in a footer and in a manifest is the same card
+    state, which `tools/tests/test_events_file.py` holds against record.py.
+    """
+    parts: list[str] = []
+    name = None
+    for line in scontents.splitlines():
+        hit = re.match(r"^Simple mixer control '(.+)',\d+", line)
+        if hit:
+            name = hit.group(1)
+        elif name and re.match(r"^\s+(Mono|Front Left|Front Right):", line):
+            parts.append(f"{name}: {line.split(':', 1)[1].strip()}")
+    return "; ".join(parts) or None
+
+
+def has_capture_control(scontents: str) -> bool:
+    """Whether any control `amixer` printed can capture. The speaker's card,
+    whose only control is a playback volume, has none."""
+    return _CAPTURE.search(scontents) is not None
+
+
+def find_amixer() -> AmixerRunner | None:
+    """A runner for `amixer`, or None where there is none: Windows, and a
+    Linux without alsa-utils, such as a CI runner."""
+    path = shutil.which("amixer")
+    if path is None:
+        return None
+
+    def run(card: int) -> str | None:
+        try:
+            done = subprocess.run(
+                [path, "-c", str(card), "scontents"],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=AMIXER_TIMEOUT_S,
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    return run
+
+
+def read_capture(cards: Path | None = None) -> tuple[CaptureReading, ...] | None:
+    """Read the capture controls of every card that has one, now.
+
+    None where the platform cannot read them at all: no `amixer`, or no
+    card list. A card `amixer` gave no reading for is kept with its
+    controls unknown, since nothing says it has none; a card whose controls
+    can only play, the speaker's, is left out. Never per frame.
+    """
+    run = find_amixer()
+    if run is None:
+        return None
+    try:
+        text = (ASOUND_CARDS if cards is None else cards).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found: list[CaptureReading] = []
+    for number, name in list_cards(text):
+        out = run(number)
+        if out is None:
+            found.append(CaptureReading(number, name, None, answered=False))
+        elif has_capture_control(out):
+            found.append(CaptureReading(number, name, capture_controls(out)))
+    return tuple(found)
+
+
+def _controls_text(reading: CaptureReading | None, gone: str) -> str:
+    if reading is None:
+        return gone
+    if reading.controls is not None:
+        return reading.controls
+    return "amixer printed no level or switch value" if reading.answered else "unknown, amixer gave no reading"
+
+
+def capture_lines(
+    start: tuple[CaptureReading, ...] | None, end: tuple[CaptureReading, ...] | None
+) -> list[str]:
+    """The `--stats` footer's capture lines, after the `board` lines.
+
+    One line a card when the two readings agree, `  capture       card 3
+    (Device): Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control:
+    Playback [on]`, and two when they differ, `at start:` and `at end:`, so
+    a control changed during the run is seen. Nothing when neither reading
+    was taken, as on a replay or a machine with no `amixer`. Every line
+    starts with `capture`, never with `name cut` or `verdict`, which the
+    readers outside the repository look for.
+    """
+    if start is None and end is None:
+        return []
+    before = {(r.card, r.name): r for r in start or ()}
+    after = {(r.card, r.name): r for r in end or ()}
+    lines: list[str] = []
+    for key in sorted(before.keys() | after.keys()):
+        a, b = before.get(key), after.get(key)
+        label = (a or b).label  # type: ignore[union-attr]
+        if a is not None and b is not None and a == b:
+            lines.append(f"  capture       {label}: {_controls_text(a, '')}")
+            continue
+        lines.append(f"  capture       {label} at start: {_controls_text(a, 'not read' if start is None else 'not found')}")
+        lines.append(f"  capture       {label} at end:   {_controls_text(b, 'not read' if end is None else 'not found')}")
+    return lines

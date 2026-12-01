@@ -104,9 +104,15 @@ def plan2() -> record.Plan:
 
 
 def test_the_block_with_the_gain_control_off_is_one_unbroken_stretch():
+    """Nine files, and v1s2-33's ten one-breath takes at about 3 m after
+    v1s2-17, where the speaker already stands (0.5.8-D1 (b))."""
     files = plan2().files
     off = [i for i, f in enumerate(files) if f.id.endswith("-gain-off")]
-    assert off == list(range(off[0], off[-1] + 1)) and len(off) == 9
+    assert off == list(range(off[0], off[-1] + 1)) and len(off) == 10
+    ids = [f.id for f in files]
+    added = files[ids.index("v1s2-33-a-3m-one-breath-gain-off")]
+    assert ids[ids.index(added.id) - 1] == "v1s2-17-a-3m-numbers-short-2-gain-off" and added.at == "a-3m"
+    assert [t.kind for t in added.takes] == ["one_breath"] * 10
     # It begins after the last file of room A recorded as the body runs, and
     # room B's files as the body runs come after it.
     assert files[off[0] - 1].where["room"] == "room-a" and files[off[-1] + 1].where["room"] == "room-b"
@@ -130,17 +136,35 @@ def test_each_slot_holds_the_whole_sweep_with_time_to_press_play():
 
 
 def test_the_block_says_where_the_gain_control_goes_off_and_on_and_names_the_sweep():
+    """record.py makes the writes from the plan (0.5.8-D2 (a), 2026-12-01),
+    where 0.5.7-D2 (i) had the agent type them over SSH."""
     files = [f for f in plan2().files if f.id.endswith("-gain-off")]
-    assert "Before Enter, the agent turns the microphone's Auto Gain Control off" in files[0].say
+    assert "record.py turns the microphone's Auto Gain Control off before this file and reads it back" in files[0].say
     assert sweep.NAME in files[0].say
-    assert "After it, the agent turns Auto Gain Control back on" in files[-1].say
+    assert "record.py turns Auto Gain Control back on before the next file and reads it back" in files[-1].say
     note = json.loads(SITTING_2.read_text(encoding="utf-8"))["note"]
     assert "tools/bank/sweep.py" in note and sweep.NAME in note
+    assert "the agent" not in note and "0.5.8-D2 (a)" in note
+    assert all("the agent" not in (f.say or "") for f in plan2().files)
+
+
+def test_the_plan_sets_the_gain_control_off_in_the_block_and_on_everywhere_else():
+    plan = plan2()
+    assert plan.capture == {"Auto Gain Control": "on"}
+    for f in plan.files:
+        off = f.id.endswith("-gain-off")
+        assert f.capture == {"Auto Gain Control": "off" if off else "on"}, f.id
+        assert f.capture_own == ({"Auto Gain Control": "off"} if off else {}), f.id
+    raw = json.loads(SITTING_2.read_text(encoding="utf-8"))
+    assert all(("capture" in f) == f["id"].endswith("-gain-off") for f in raw["files"])
+    assert all(not record.load_plan(PLANS / p).capture for p in ("v1-sitting-1.json", "trial-30s.json"))
 
 
 #: Each file of the block that holds speech, and the file recorded with the
 #: gain control on that holds the same slots at the same place (AF2 stage 2).
+#: v1s2-33's twin is in sitting 1 (0.5.8-D1 (b)).
 TWINS = {"v1s2-17-a-3m-numbers-short-2-gain-off": "v1s2-10-a-3m-numbers-short-1",
+         "v1s2-33-a-3m-one-breath-gain-off": "v1s1-19-a-3m-one-breath-1",
          "v1s2-19-a-near-numbers-2-gain-off": "v1s2-02-a-near-numbers-1",
          "v1s2-20-a-near-short-2-gain-off": "v1s2-03-a-near-short-1",
          "v1s2-21-a-near-pauses-2-gain-off": "v1s2-04-a-near-pauses-1"}
@@ -148,12 +172,15 @@ TWINS = {"v1s2-17-a-3m-numbers-short-2-gain-off": "v1s2-10-a-3m-numbers-short-1"
 
 def test_the_block_holds_the_same_slots_near_and_at_3m_as_files_with_the_gain_control_on():
     by_id = {f.id: f for f in plan2().files}
+    on_files = dict(by_id, **{f.id: f for f in record.load_plan(PLANS / "v1-sitting-1.json").files})
     speech = {fid for fid, f in by_id.items() if fid.endswith("-gain-off") and f.takes[0].kind != "room_response"}
     assert speech == set(TWINS)
     note = json.loads(SITTING_2.read_text(encoding="utf-8"))["note"]
     for off, on in TWINS.items():
-        assert by_id[off].at == by_id[on].at and by_id[off].at in ("a-near", "a-3m")
-        assert {t.phrase for t in by_id[off].takes} == {t.phrase for t in by_id[on].takes}, off
-        assert not by_id[on].id.endswith("-gain-off")
+        assert by_id[off].at == on_files[on].at and by_id[off].at in ("a-near", "a-3m")
+        assert {t.phrase for t in by_id[off].takes} == {t.phrase for t in on_files[on].takes}, off
+        # Across the sittings a phrase id must say the same words in both plans.
+        assert {t.text for t in by_id[off].takes} == {t.text for t in on_files[on].takes}, off
+        assert not on_files[on].id.endswith("-gain-off")
         assert f"{on[:7]} and {off[:7]}" in note
         assert on[:7] in (by_id[off].say or "")

@@ -645,16 +645,19 @@ def test_the_real_policy_holds_e55s_list_and_names_its_exceptions():
     policy = cl.load_policy()
     assert set(policy.allowed) == ALLOWED
     assert set(policy.tools_allowed) == {"MPL-2.0"}
-    assert set(policy.exceptions) == {"certifi", "piper-tts"}
+    assert set(policy.exceptions) == {"certifi", "piper-tts", "alsa-lib"}
     assert policy.exceptions["certifi"].licence == "MPL-2.0"
     assert set(policy.exceptions["certifi"].via) == {
         "emet-providers[deepgram]", "emet-providers[anthropic]", "emet-providers[openai]"}
     assert policy.exceptions["piper-tts"].via == ("emet-providers[piper]",)
+    assert policy.exceptions["alsa-lib"].via == ("emet-hal[sherpa]",)
+    assert policy.exceptions["alsa-lib"].licence == "LGPL-2.1-or-later"
     assert policy.tools_exceptions == {}
     assert {k: (e.declares, e.licence) for k, e in policy.read.items()} == {
         "pocketsphinx": ("BSD", "BSD-2-Clause AND BSD-3-Clause AND MIT"), "colorama": ("BSD", "BSD-3-Clause"),
         "pip-api": ("Apache", "Apache-2.0"), "pip-audit": ("Apache", "Apache-2.0"),
-        "tokenizers": ("Apache", "Apache-2.0")}
+        "tokenizers": ("Apache", "Apache-2.0"),
+        "sherpa-onnx": ("Apache licensed, as found in the LICENSE file", "Apache-2.0")}
 
 
 def bad_policy(tmp_path: Path, **change) -> Path:

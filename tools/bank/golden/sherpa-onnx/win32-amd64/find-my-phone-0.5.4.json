@@ -1,0 +1,125 @@
+{
+  "format": "emet-golden/1",
+  "recording": "find-my-phone-0.5.4",
+  "sha256": "53ec050bdb12fef205ea10917c72c78c8629367792601a79da390dcac42fff62",
+  "platform": "win32-amd64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3",
+    "model_sha256": "cd58fa4b34380b1593b50ab5f616822d690d2b664769ca06c4a6e1b11a8e737c"
+  },
+  "footer": {
+    "frames": 875,
+    "wakes": 7,
+    "turns": 7,
+    "name_cut": "0 of 7"
+  },
+  "wakes": [
+    {
+      "n": 1,
+      "take": "find-my-phone-0.5.4/02",
+      "wake_end_sample": 202240,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "2edb30e4b83f5d604efd6982cbb151ccb6d8af4604ba3fe6ad468448ed316ee3",
+      "fed_sha256": "65e874fdb3ab1867d68c7c304d270db5bfdc8f4707534664f3f35f8506d10c9a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 2,
+      "take": "find-my-phone-0.5.4/03",
+      "wake_end_sample": 307200,
+      "lag_ms": 520.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 520.0,
+      "cut_short": false,
+      "handover_sha256": "63cf799a4ffe99998a964d35bbed4ffb6bfbcf050c8d6886054118e87e19293b",
+      "fed_sha256": "6a8c58b07459a6a81952cf322d282530ba9765d3a2a0350911ff92eaae9d5967",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 3,
+      "take": "find-my-phone-0.5.4/04",
+      "wake_end_sample": 389120,
+      "lag_ms": 360.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 360.0,
+      "cut_short": false,
+      "handover_sha256": "6535524390299d0cb2ea2fb58d736fff143537b70f3da90031c80e59b4324eb4",
+      "fed_sha256": "385700c28d35150b75f3b926dd54fc55965b362a98f483070726d2cc1256f15a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 4,
+      "take": "find-my-phone-0.5.4/06",
+      "wake_end_sample": 582400,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "668dbb6a42cced39502507e5d711020a76c5abd1f2df2f212eb3f745ad41951c",
+      "fed_sha256": "d98099fae331de7f11d1f17a16f181c4418d77109ceb3053dab1b1c47ae6b886",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 5,
+      "take": "find-my-phone-0.5.4/07",
+      "wake_end_sample": 680960,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "852082725f87f244849532d7d3614f08410b27a94df9f34dc28ad42500c5c71b",
+      "fed_sha256": "dfbdaeb9b9417d8cbc8198a62aeef38c972ec93742a6a4d44a4b1393b2e9595e",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 6,
+      "take": "find-my-phone-0.5.4/08",
+      "wake_end_sample": 780800,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "fadaa6e1545d273793e1bfeb97ac5ed54c7431f306babfc4ed6f4fe9f541c058",
+      "fed_sha256": "8bbf83a160c90296f627d8574401a044404588df9b19ac4da2d5315ee18dffe2",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 7,
+      "take": "find-my-phone-0.5.4/09",
+      "wake_end_sample": 874240,
+      "lag_ms": 320.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 320.0,
+      "cut_short": false,
+      "handover_sha256": "9045ea4e8a13592ae2c1833af99799f6fbaf808d067ab0352577f093b29caff7",
+      "fed_sha256": "9b8bd93a54512def2dae156bca3ea54fc428f1f870226b48e51b8758e2b79b32",
+      "final": "",
+      "cassette": null
+    }
+  ]
+}

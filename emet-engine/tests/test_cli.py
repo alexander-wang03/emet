@@ -1481,6 +1481,190 @@ def test_a_plugin_from_another_package_with_no_endpoint_is_not_said_to_stay_on_t
     assert cli.place_line(outside, hal) == ", on this body"
 
 
+def test_the_stages_not_stated_are_the_ones_whose_boot_line_says_so():
+    """0.5.7's L78 (D27): `not_stated_stages` reads `place_line` from the same
+    descriptor and origin as each provider line, for the stages the run
+    prints a line for, so a turn line cannot disagree with its boot line."""
+    from types import SimpleNamespace
+
+    from emet_sdk.discovery import PluginOrigin
+    from emet_sdk.types import LanguageModelDescriptor, TranscriberDescriptor, VoiceDescriptor
+
+    origins = {"acme": PluginOrigin("emet.llm", "acme", "a:B", "acme-models", "1.0"),
+               "mock": PluginOrigin("emet.tts", "mock", "x:Z", "emet-providers", "0.5.8")}
+    session = SimpleNamespace(
+        registry=SimpleNamespace(origin=lambda group, name: origins.get(name)),
+        stt_name="deepgram",
+        stt_descriptor=TranscriberDescriptor(provider="deepgram", streaming=True, sample_rate=16000,
+                                             endpoint="wss://api.deepgram.com/v1/listen"),
+        chat_name="acme",
+        llm_descriptor=LanguageModelDescriptor(provider="acme", model="m"),
+        tts_name="mock",
+        tts_descriptor=VoiceDescriptor(provider="mock", sample_rate=16000),
+    )
+    lines = cli.provider_lines(session, "emet-listen")
+    assert [line.endswith("from acme-models 1.0") and "where it sends is not stated" in line for line in lines] == [
+        False, True, False]
+    assert cli.not_stated_stages(session) == ("llm",)
+    assert cli.not_stated_stages(session, reply=False) == ()
+    session.chat_name = None
+    assert cli.not_stated_stages(session) == ()
+
+
+def test_the_engine_line_names_the_engine_as_its_plugin_describes_it(tmp_path, monkeypatch, capsys):
+    """Contract 0.5.8 section 2, for `emet-listen`'s wake line, whose label
+    is `engine`: the plugin's `describe().engine`, which for the mock and
+    pocketsphinx is the manifest's name, so their line is unchanged."""
+    from emet_sdk.types import WakeDescriptor
+
+    wav = write_wav(tmp_path / "e.wav", saying(1))
+    stub_loaders(monkeypatch, body(wav), soul())
+    asyncio.run(cli._run(args()))
+    assert "  engine   mock" in capsys.readouterr().out.splitlines()
+
+    real = ListenSession.start
+
+    async def start(self):
+        await real(self)
+        self.descriptor = WakeDescriptor(engine="sherpa-onnx 2.0.3", phrases=self.descriptor.phrases)
+
+    monkeypatch.setattr(ListenSession, "start", start)
+    asyncio.run(cli._run(args()))
+    assert "  engine   sherpa-onnx 2.0.3" in capsys.readouterr().out.splitlines()
+
+
+def test_emet_listen_on_a_replay_asks_amixer_nothing(tmp_path, monkeypatch, capsys):
+    """AF1 stage 1: a replay's audio was captured by no card of this
+    machine, so `--stats` prints no capture line and reads no mixer."""
+    wav = write_wav(tmp_path / "r.wav", saying(1))
+    stub_loaders(monkeypatch, body(wav), soul())
+    asked: list[str] = []
+    monkeypatch.setattr(board, "find_amixer", lambda: asked.append("amixer"))
+
+    asyncio.run(cli._run(args(replay=wav)))
+
+    out = capsys.readouterr().out
+    assert asked == [] and "  capture " not in out and "  verdict " in out
+
+
+def test_the_footer_reads_the_capture_controls_again_on_a_sound_card(monkeypatch, capsys):
+    """`print_run_footer` takes the reading made before the session started,
+    reads again, and prints both after the board's lines; a file prints
+    neither."""
+    from types import SimpleNamespace
+
+    from emet_engine.metrics import SessionStats
+
+    mic = board.CaptureReading(3, "Device", "Mic: Capture 16 [100%] [23.81dB] [on]")
+    reads: list[str] = []
+    monkeypatch.setattr(board, "read_capture", lambda cards=None: reads.append("end") or (mic,))
+    for source, want in (("microphone", [f"  capture       card 3 (Device): {mic.controls}"]), ("wav", [])):
+        session = SimpleNamespace(stats=SessionStats(), source_name=source, starved=0, underflows=0, dropped=0,
+                                  carry=False, warm_start_hint=lambda: None)
+        cli.print_run_footer(session, stats=True, capture_start=(mic,))
+        rows = capsys.readouterr().out.splitlines()
+        verdict = next(i for i, row in enumerate(rows) if row.startswith("  verdict "))
+        assert rows[verdict - len(want):verdict] == want and not any(r.startswith("  capture ") for r in rows[verdict:])
+    assert reads == ["end"], "read at the footer for the sound card only"
+
+
+def installed_and(*extra: tuple[str, str, str]):
+    """What is installed, and these entry points after it, each a group, a
+    name and a target. No distribution declared them, so a boot line names
+    no package for them."""
+    from importlib.metadata import EntryPoint, entry_points
+
+    from emet_sdk.discovery import PluginRegistry
+
+    return PluginRegistry.from_entry_points([*entry_points(), *(EntryPoint(n, v, g) for g, n, v in extra)])
+
+
+#: Another package's language model, the mock under another name, which
+#: names no address, so its boot line says where it sends is not stated.
+ACME_LLM = ("emet.llm", "acme", "emet_providers.mock:MockLanguageModel")
+
+#: A source that is no file: the wav source under another name, so the run
+#: counts as one on a sound card, as the microphone's does.
+CARD_SOURCE = ("emet.audio", "card", "emet_hal.audio:WavSource")
+MIC_SCONTENTS = (
+    "Simple mixer control 'Mic',0\n  Capabilities: cvolume cvolume-joined cswitch cswitch-joined\n"
+    "  Capture channels: Mono\n  Limits: Capture 0 - 16\n  Mono: Capture 16 [100%] [23.81dB] [on]\n"
+    "Simple mixer control 'Auto Gain Control',0\n  Capabilities: pswitch pswitch-joined\n"
+    "  Playback channels: Mono\n  Mono: Playback [on]\n"
+)
+MIC_CONTROLS = "Mic: Capture 16 [100%] [23.81dB] [on]; Auto Gain Control: Playback [on]"
+
+
+def test_emet_listen_says_a_stage_that_names_no_address_is_not_stated_on_each_turn(tmp_path, monkeypatch, capsys):
+    """0.5.7's L78 (D27) in emet-listen, as `test_talk.py` holds it in
+    emet-talk: each turn line and the footer say of such a stage what its
+    boot line says, never that nothing left the body, and the events file
+    names the stage."""
+    import json
+    from types import SimpleNamespace
+
+    wav = write_wav(tmp_path / "a.wav", spoken(b"what", b"time", b"is it") + spoken(b"and", b"now"))
+    stub_loaders(monkeypatch, body(wav), soul(provider="mock", chat={"provider": "acme"}))
+    monkeypatch.setattr(cli, "PluginRegistry", SimpleNamespace(discover=lambda: installed_and(ACME_LLM)))
+    path = tmp_path / "a.jsonl"
+
+    assert asyncio.run(cli._run(args(reply=True, events=str(path)))) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert "  llm      acme, where it sends is not stated" in out
+    turns = [line for line in out if line.startswith("    turn gap ")]
+    assert len(turns) == 2
+    assert all(re.search(r"; \d+ characters to the language model, where it sends is not stated$", t) for t in turns)
+    assert not any("nothing left the body" in line for line in out)
+    sent = [line for line in out if line.startswith("  sent ")]
+    assert len(sent) == 1 and re.fullmatch(
+        r"  sent          \d+ characters to the language model, where it sends is not stated", sent[0])
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [r["not_stated"] for r in records if r.get("kind") == "turn"] == [["llm"], ["llm"]]
+
+
+@pytest.mark.parametrize("stats", [True, False], ids=["stats", "no stats"])
+def test_emet_listen_on_a_sound_card_reads_its_capture_controls_under_stats_only(tmp_path, monkeypatch, capsys, stats):
+    """AF1 stage 1 in emet-listen: under `--stats` the controls are read
+    before the session starts and again at the footer, and printed after
+    the board's lines; without it `amixer` is asked nothing."""
+    from types import SimpleNamespace
+
+    wav = write_wav(tmp_path / "c.wav", saying(1))
+    manifest = body(wav)
+    manifest["audio"]["input"] = {"source": "card", "device": "plughw:CARD=Device,DEV=0", "params": {"path": wav}}
+    stub_loaders(monkeypatch, manifest, soul())
+    monkeypatch.setattr(cli, "PluginRegistry", SimpleNamespace(discover=lambda: installed_and(CARD_SOURCE)))
+    cards = tmp_path / "cards"
+    cards.write_text(" 3 [Device         ]: USB-Audio - USB PnP Sound Device\n", encoding="utf-8")
+    monkeypatch.setattr(board, "ASOUND_CARDS", cards)
+    phase, phases = {"now": "boot"}, []
+    real_start, real_footer = ListenSession.start, cli.print_run_footer
+
+    async def start(self):
+        phase["now"] = "running"
+        await real_start(self)
+
+    def footer(*a, **kw):
+        phase["now"] = "footer"
+        return real_footer(*a, **kw)
+
+    monkeypatch.setattr(ListenSession, "start", start)
+    monkeypatch.setattr(cli, "print_run_footer", footer)
+    monkeypatch.setattr(board, "find_amixer", lambda: lambda card: phases.append(phase["now"]) or MIC_SCONTENTS)
+
+    assert asyncio.run(cli._run(args(stats=stats))) == 0
+
+    rows = capsys.readouterr().out.splitlines()
+    assert "  source   card" in rows
+    if stats:
+        verdict = next(i for i, row in enumerate(rows) if row.startswith("  verdict "))
+        assert rows[verdict - 1] == f"  capture       card 3 (Device): {MIC_CONTROLS}"
+        assert phases == ["boot", "footer"]
+    else:
+        assert phases == [] and not any(row.startswith("  capture ") for row in rows)
+
+
 def test_a_failure_line_takes_its_detail_from_the_stage_that_failed():
     from types import SimpleNamespace
 

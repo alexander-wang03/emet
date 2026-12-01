@@ -35,6 +35,10 @@
 # the BSD classifier too, and pass by the licence files read in their
 # wheels (the read list of tools/licences.json).
 #
+# The weekly `bank-full` job installs this list into a venv of its own with
+# `pip install -r` and runs the licence gate's `--requirements` form over it
+# (0.5.8, L12).
+#
 # | Package | Version | Licence | Brought by | Verdict |
 # |---|---|---|---|---|
 # | faster-whisper | 1.2.1 | MIT | the list | allowed |

@@ -36,6 +36,7 @@ from typing import Any, Iterable, Iterator
 __all__ = [
     "BankError",
     "FORMATS",
+    "GOLDEN_DEFAULTS",
     "read",
     "problems",
     "write",
@@ -357,6 +358,66 @@ GOLDEN_WAKE_FIELDS = (
     "handover_sha256", "fed_sha256", "final", "cassette",
 )
 
+#: Every golden's conditions name these.
+GOLDEN_CONDITIONS = ("threshold", "start_mean", "cmninit", "flags")
+#: Named only by a run that differed from GOLDEN_DEFAULTS (contract 0.5.8 §2).
+GOLDEN_CONDITIONS_OFF_DEFAULT = ("engine", "engine_version", "model_sha256", "engine_params", "phase_ms")
+#: A replay's conditions when nothing says otherwise: pocketsphinx 5.1.1, the
+#: version every golden before 0.5.8 was made with, no model given by hash,
+#: and the recording from its first sample. A golden names a key of these
+#: only when its run differed, so each golden made before 0.5.8 stays as it
+#: is, byte for byte, and a new pocketsphinx is a condition of its own.
+GOLDEN_DEFAULTS: dict[str, Any] = {"engine": "pocketsphinx", "engine_version": "5.1.1", "model_sha256": None,
+                                   "phase_ms": 0}
+#: A wake engine's name as a golden folder takes it: never a platform's, a
+#: phase's (`phase-40ms`) or the generated bank's folder.
+ENGINE_NAME = re.compile(r"^(?!generated$|phase-|(?:win32|linux|darwin)-)[a-z0-9][a-z0-9._-]*$")
+
+
+def _check_conditions(cond: dict, out: list[str]) -> None:
+    """The conditions a golden was made under, with each key 0.5.8 added
+    present only when it is off its default."""
+    _keys(cond, GOLDEN_CONDITIONS, "golden conditions", out, optional=GOLDEN_CONDITIONS_OFF_DEFAULT)
+    if not isinstance(cond.get("flags"), list) or not all(isinstance(f, str) for f in cond.get("flags") or [None]):
+        out.append("golden conditions: flags is a list of the replay's flags")
+    other_engine = "engine" in cond
+    # Only another engine may run at its own default threshold: a replay sets pocketsphinx's.
+    if not (isinstance(cond.get("threshold"), str) or (other_engine and cond.get("threshold") is None)):
+        out.append("golden conditions: threshold is text, or null for another engine given none")
+    if not isinstance(cond.get("start_mean"), str):
+        out.append("golden conditions: start_mean is text")
+    if not _opt_str(cond.get("cmninit")):
+        out.append("golden conditions: cmninit is the start mean's vector, or null")
+    if other_engine:
+        engine = cond["engine"]
+        if engine == GOLDEN_DEFAULTS["engine"]:
+            out.append("golden conditions: engine is written only for an engine other than pocketsphinx")
+        elif not isinstance(engine, str) or not ENGINE_NAME.match(engine):
+            out.append("golden conditions: engine is the wake plugin's name, as a golden folder takes it")
+        if "engine_version" not in cond:
+            out.append("golden conditions: another engine names its engine_version")
+    if "engine_version" in cond:
+        version = cond["engine_version"]
+        if not isinstance(version, str) or not version:
+            out.append("golden conditions: engine_version is text")
+        elif not other_engine and version == GOLDEN_DEFAULTS["engine_version"]:
+            out.append("golden conditions: engine_version is written only when it differs from pocketsphinx "
+                       f"{GOLDEN_DEFAULTS['engine_version']}")
+    if "model_sha256" in cond and not (isinstance(cond["model_sha256"], str) and _HEX64.match(cond["model_sha256"])):
+        out.append("golden conditions: model_sha256 is 64 lowercase hex digits")
+    if "engine_params" in cond:
+        params = cond["engine_params"]
+        if not isinstance(params, dict) or not params or not all(
+                isinstance(k, str) and k and isinstance(v, str) for k, v in params.items()):
+            out.append("golden conditions: engine_params maps a name to its text, and is left out when empty")
+        else:
+            if "model" in params:
+                out.append("golden conditions: a model is recorded by its sha256, never by its path")
+            if "threshold" in params:
+                out.append("golden conditions: the threshold is its own condition, never an engine param")
+    if "phase_ms" in cond and not (_is_num(cond["phase_ms"]) and cond["phase_ms"] > 0):
+        out.append("golden conditions: phase_ms is a number of milliseconds above 0, and is left out at 0")
+
 
 def _check_golden(doc: dict, out: list[str]) -> None:
     _keys(doc, ("format", "recording", "sha256", "platform", "conditions", "footer", "wakes"), "golden", out)
@@ -370,14 +431,7 @@ def _check_golden(doc: dict, out: list[str]) -> None:
     if not isinstance(cond, dict):
         out.append("golden: conditions is an object")
     else:
-        _keys(cond, ("threshold", "start_mean", "cmninit", "flags"), "golden conditions", out)
-        if not isinstance(cond.get("flags"), list) or not all(isinstance(f, str) for f in cond.get("flags") or [None]):
-            out.append("golden conditions: flags is a list of the replay's flags")
-        for key in ("threshold", "start_mean"):
-            if not isinstance(cond.get(key), str):
-                out.append(f"golden conditions: {key} is text")
-        if not _opt_str(cond.get("cmninit")):
-            out.append("golden conditions: cmninit is the start mean's vector, or null")
+        _check_conditions(cond, out)
     footer = doc.get("footer")
     if not isinstance(footer, dict):
         out.append("golden: footer is an object")

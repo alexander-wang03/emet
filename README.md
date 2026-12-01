@@ -38,9 +38,9 @@ $ cd emet-sdk
 $ emet-talk examples/pi-speakerphone.yaml examples/emet-soul.yaml
 Emet is listening for 'hey emet'
   wake     pocketsphinx on microphone, 16000 Hz
-  words    deepgram, nova-3, at api.deepgram.com, key EMET_DEEPGRAM_KEY, from emet-providers 0.5.7
-  answers  openai, gpt-5.6-terra, at api.openai.com, key EMET_OPENAI_KEY, from emet-providers 0.5.7
-  voice    piper, en_US-ljspeech-medium (22050 Hz), on this body, from emet-providers 0.5.7
+  words    deepgram, nova-3, at api.deepgram.com, key EMET_DEEPGRAM_KEY, from emet-providers X.Y.Z
+  answers  openai, gpt-5.6-terra, at api.openai.com, key EMET_OPENAI_KEY, from emet-providers X.Y.Z
+  voice    piper, en_US-ljspeech-medium (22050 Hz), on this body, from emet-providers X.Y.Z
   patience 900 ms, extends once on a trailing clause
   body     a Raspberry Pi with a USB microphone and speaker (pi_speakerphone)
   chains   32 resolved at boot against 0 part(s): 0 to hardware, 32 to voice

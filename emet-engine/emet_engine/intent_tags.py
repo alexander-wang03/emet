@@ -25,6 +25,16 @@ the closed vocabulary can be reported as intents; the rest are logged and
 lost. A tag opens at the last `[` before its `]`, so a stray bracket earlier
 in the reply stays text and the tag after it is still lifted out.
 
+**A markdown link is text.** `[docs](https://example.com/d)` holds a
+bracketed word with no space, which the rule above would take for a stage
+direction and remove, leaving the voice to read `(example.com)` (0.5.7's
+stream finding A7 F3). A bracketed token that names nothing in the
+vocabulary and has `(` straight after its `]` is a link's text, and stays,
+so the speech pass reads the link as its text (`speech.speakable`). A token
+that names an intent is a tag wherever it stands. A `]` that ends a delta
+holds such a token back until the next character shows whether a `(`
+follows; a reply that ends there drops it, as before.
+
 **Some of the vocabulary is not the model's to use.** Two groups of valid
 names are lifted out, logged at debug level and dropped, and never reported:
 
@@ -93,6 +103,12 @@ def intent_from_tag(name: str) -> Intent | None:
         return _intents.make(kind, argument)
     except _intents.UnknownIntentError:
         return None
+
+
+def _names_an_intent(token: str) -> bool:
+    """Whether a bracketed token names an intent of the vocabulary, one the
+    model may raise or not, which makes it a tag wherever it stands."""
+    return bool(_TAG.match(token)) and intent_from_tag(token) is not None
 
 
 class IntentTags:
@@ -187,6 +203,17 @@ class IntentTags:
                 emit(text[pos : j + 1])
                 pos = j + 1
                 continue
+            if not _names_an_intent(token):
+                if j + 1 == len(text):
+                    # A link's text or a stage direction: the next delta says.
+                    emit(text[pos:i])
+                    self._held = text[i:]
+                    break
+                if text[j + 1] == "(":
+                    # A markdown link's text, which the speech pass reads.
+                    emit(text[pos : j + 1])
+                    pos = j + 1
+                    continue
             emit(text[pos:i])
             self.removed.append(token)
             intent = self._judge(token)
@@ -219,5 +246,11 @@ class IntentTags:
         if _TAG_START.match(held):
             self.removed.append(held[1:])
             log.debug("intent tags: dropped %r, a tag the reply ended inside", held)
+            return ""
+        if held.endswith("]"):
+            # A token held to see whether a link's `(` came next, and the
+            # reply ended: a stage direction, dropped as one.
+            self.removed.append(held[1:-1])
+            log.debug("intent tags: dropped %r, which names no intent", held[1:-1])
             return ""
         return self._pass(held)

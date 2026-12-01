@@ -6,7 +6,8 @@
   "tools_allowed: added to allowed for a tools venv's pinned list, D9's rule with MPL-2.0 allowed (E55 (c)).",
   "read: the licence a person read in a distribution's own licence file, for a distribution whose metadata says only a family (a classifier such as `BSD License`, which names no variant) or nothing. declares is what the metadata said then: a family (BSD, Apache), nothing, or the metadata's own text. An entry holds only while the metadata says the same, and its licence is then judged like a declared one. A licence outside allowed still needs an exception.",
   "exceptions: a dependency whose licence is outside allowed, each with the licence it declares, the paths that bring it and the reason. An exception holds only while the distribution declares exactly that licence, and only for the paths in via: `package` is its base install, `package[extra]` one extra.",
-  "A new exception is the maintainer's decision, and it gets a CITATIONS.md entry."
+  "A new exception is the maintainer's decision, and it gets a CITATIONS.md entry.",
+  "An exception may name a library that a wheel carries inside it, which no distribution of that name installs: alsa-lib in sherpa-onnx's Linux wheel. The gate cannot see such a library, so it prints the row as not used here; the row is the record of the decision, and `via` names the extra that brings the wheel."
  ],
  "allowed": [
   "Apache-2.0",
@@ -59,6 +60,12 @@
    "declares": "Apache",
    "licence": "Apache-2.0",
    "where": "tokenizers 0.23.3's wheel, dist-info/sboms/tokenizers-python.cyclonedx.json, read 2026-11-26: the CycloneDX SBOM names Apache-2.0 for tokenizers itself; the wheel carries no licence file, and the maintainer took the SBOM as the licence read on 2026-11-27 (0.5.6-D5). A bank tools venv's package"
+  },
+  {
+   "package": "sherpa-onnx",
+   "declares": "Apache licensed, as found in the LICENSE file",
+   "licence": "Apache-2.0",
+   "where": "sherpa-onnx 2.0.3's wheels, dist-info/licenses/LICENSE, read 2026-12-01 in the cp313 win_amd64 and manylinux2014_aarch64 wheels: the Apache License 2.0's terms, sections 1 to 9, then its appendix on how to apply it, nothing added; the same text in both, with CRLF line ends in the Windows wheel (sha256 3ddf9be5) and LF in the Linux one (cfc7749b). Its metadata's License field is that sentence, with no SPDX expression and no licence classifier. sherpa-onnx-core 2.0.3 declares Apache-2.0 itself. Brought by emet-hal[sherpa]"
   }
  ],
  "exceptions": [
@@ -81,6 +88,15 @@
    ],
    "reason": "GPL-3.0-or-later because espeak-ng is compiled into its wheel; Emet imports it through the optional piper extra and never bundles it, so a body without the extra carries no GPL code",
    "recorded": "CITATIONS.md, Piper; CLAUDE.md's decisions table, the Piper row"
+  },
+  {
+   "package": "alsa-lib",
+   "licence": "LGPL-2.1-or-later",
+   "via": [
+    "emet-hal[sherpa]"
+   ],
+   "reason": "LGPL-2.1-or-later (the header of alsa-lib's src/pcm/pcm.c, read 2026-12-01), version 1.2.12 by the string in the library, carried inside sherpa-onnx 2.0.3's Linux wheel as sherpa_onnx.libs/libasound-eeac1cd9.so.2.0.0, a shared library the binding links by name (its NEEDED entry, read with readelf on the Pi), with no LGPL notice in the wheel. pip installs it with the opt-in sherpa extra and Emet never copies or ships it, so a body without the extra carries none of it (0.5.8-D4, 2026-12-01, a change to E55's answer of 2026-11-26)",
+   "recorded": "CITATIONS.md, sherpa-onnx; releases/v0.5.8/plan.md, 0.5.8-D4; emet-hal/README.md"
   }
  ],
  "tools_exceptions": []
