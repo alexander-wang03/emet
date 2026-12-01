@@ -10,7 +10,7 @@
 #
 # Every pin is the full set pip resolved on the laptop (Windows x86-64,
 # Python 3.13.2, 2026-10-27), with the 11 that Dependabot's #20 moved on
-# 2026-11-27.
+# 2026-11-27 and the 2 its #22 moved on 2026-12-01.
 #
 # The licences below are the licence gate's table (tools/check_licences.py),
 # read from each distribution's installed metadata in a venv made from this
@@ -51,7 +51,7 @@
 # | cffi | 2.1.1 | MIT-0 | pocketsphinx (through sounddevice) | allowed |
 # | click | 8.5.1 | BSD-3-Clause | faster-whisper (through huggingface_hub) | allowed |
 # | colorama | 0.4.6 | BSD-3-Clause (read by hand; its metadata: BSD (classifier, no variant)) | faster-whisper (through tqdm); pytest | allowed: BSD-3-Clause as read in colorama 0.4.6's wheel, dist-info/licenses/LICENSE.txt, read 2026-11-26: the three-clause BSD text |
-# | filelock | 4.2.12 | MIT | faster-whisper (through huggingface_hub) | allowed |
+# | filelock | 4.3.0 | MIT | faster-whisper (through huggingface_hub) | allowed |
 # | flatbuffers | 25.12.19 | Apache-2.0 | faster-whisper (through onnxruntime) | allowed |
 # | fsspec | 2026.9.0 | BSD-3-Clause | faster-whisper (through huggingface_hub) | allowed |
 # | h11 | 0.16.0 | MIT | faster-whisper (through huggingface_hub, httpx2, httpcore2) | allowed |
@@ -63,7 +63,7 @@
 # | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | faster-whisper (through huggingface_hub); pytest | allowed |
 # | protobuf | 7.36.2 | BSD-3-Clause | faster-whisper (through onnxruntime) | allowed |
 # | pycparser | 3.12 | BSD-3-Clause | pocketsphinx (through sounddevice, cffi) | allowed |
-# | PyYAML | 6.0.3 | MIT | faster-whisper (through ctranslate2) | allowed |
+# | PyYAML | 6.0.4 | MIT | faster-whisper (through ctranslate2) | allowed |
 # | sounddevice | 0.5.6 | MIT | pocketsphinx | allowed |
 # | tokenizers | 0.23.3 | Apache (classifier, no version) | faster-whisper | allowed: Apache-2.0 as read in its SBOM (the `read` list, 2026-11-27; this row by hand, not regenerated) |
 # | tqdm | 4.70.1 | MPL-2.0 AND MIT | faster-whisper | allowed |
@@ -80,6 +80,9 @@
 # pytest) were changed by hand on 2026-11-27, each new version's licence read
 # at PyPI's JSON API that day and found the same as the old one's; the table
 # is not regenerated until a tools venv is made from this list again.
+# Dependabot's #22 moved filelock (4.2.12 to 4.3.0) and PyYAML (6.0.3 to
+# 6.0.4); their rows were changed by hand on 2026-12-01, both MIT before and
+# after at PyPI's JSON API that day.
 #
 # Outside what metadata can say: av's wheels carry FFmpeg's libraries, whose
 # licence in that build is unverified. The maintainer allowed them, with
