@@ -1,0 +1,25 @@
+{
+  "format": "emet-golden/1",
+  "recording": "talk-5min",
+  "sha256": "0159ea0926a70a48eb2b176dcdfd93011b4a0aa92be715c2067c38a76e12fddd",
+  "platform": "linux-aarch64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3"
+  },
+  "footer": {
+    "frames": 3750,
+    "wakes": 0,
+    "turns": 0,
+    "name_cut": null
+  },
+  "wakes": []
+}

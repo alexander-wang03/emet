@@ -1,0 +1,96 @@
+{
+  "format": "emet-golden/1",
+  "recording": "stop-3m-0.5.4",
+  "sha256": "97cd91139ee67c4a312d17d59bd01a3cf69fa7b200bb7b4a0d34c30a15308165",
+  "platform": "linux-aarch64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3"
+  },
+  "footer": {
+    "frames": 1250,
+    "wakes": 5,
+    "turns": 5,
+    "name_cut": "1 of 5"
+  },
+  "wakes": [
+    {
+      "n": 1,
+      "take": "stop-3m-0.5.4/02",
+      "wake_end_sample": 202240,
+      "lag_ms": 240.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 240.0,
+      "cut_short": false,
+      "handover_sha256": "a99445902d153166bad1133c6a19396c99146d8c512e65ed512e2b228062638c",
+      "fed_sha256": "dc4b32656ad7107048e22de660ceb5780f87e98423f243ff3a491a78a177c5e8",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 2,
+      "take": "stop-3m-0.5.4/04",
+      "wake_end_sample": 394240,
+      "lag_ms": 280.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 280.0,
+      "cut_short": false,
+      "handover_sha256": "2f3b8975da5c67239e0c3f1f68642943f566c9acee84580b845e60ef3c69525e",
+      "fed_sha256": "e12632c5e78035f82185681da9bd858ebb417a47bc2c4197f499a6120ae3d493",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 3,
+      "take": "stop-3m-0.5.4/13",
+      "wake_end_sample": 1250560,
+      "lag_ms": 320.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 320.0,
+      "cut_short": false,
+      "handover_sha256": "38a53afb4d9b69e9f39b4da8a9c1972a53fe43ccd3c1b16d3130968a715b4eff",
+      "fed_sha256": "fd0857e006e9ab9f551af42ef211ab940dd52e0dc2a6af6696ba4841adbc8c1a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 4,
+      "take": "stop-3m-0.5.4/14",
+      "wake_end_sample": 1350400,
+      "lag_ms": 400.0,
+      "name_ms": 130.0,
+      "level_ms": 130.0,
+      "heard_ms": 400.0,
+      "cut_short": false,
+      "handover_sha256": "1cd50c6844dfa33542f2bbe0bc1c47c1347da782aa7265acac7070d81b4b9685",
+      "fed_sha256": "683ef020b0ad14eb41f470b8234a793c92b9f5e3bbf2fece9f599600514418d0",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 5,
+      "take": "stop-3m-0.5.4/15",
+      "wake_end_sample": 1445120,
+      "lag_ms": 520.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 520.0,
+      "cut_short": false,
+      "handover_sha256": "e4c42262243420e581ade2a156e3288e2139c3c8ca77b27138e007b048d41193",
+      "fed_sha256": "9967b27dd246990999343b865c5dbc456df84c0a471788eaad91d99e1eb06749",
+      "final": "",
+      "cassette": null
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "format": "emet-golden/1",
+  "recording": "who-are-you-0.5.4",
+  "sha256": "d3b4c03812c38e8f409431b120bc6648f2f88eb0af384f030bb8dd6ac09fa069",
+  "platform": "linux-aarch64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3"
+  },
+  "footer": {
+    "frames": 875,
+    "wakes": 6,
+    "turns": 6,
+    "name_cut": "0 of 6"
+  },
+  "wakes": [
+    {
+      "n": 1,
+      "take": "who-are-you-0.5.4/01",
+      "wake_end_sample": 120320,
+      "lag_ms": 440.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 440.0,
+      "cut_short": false,
+      "handover_sha256": "5528cfce670c42167e1c12d558551e7faa39798cc158cfb482f7af92aa83113d",
+      "fed_sha256": "a5ec81b37bff353e7e9639aca2d405fc3182c32cba8866ffdc0dabc2b5c26318",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 2,
+      "take": "who-are-you-0.5.4/05",
+      "wake_end_sample": 492800,
+      "lag_ms": 360.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 360.0,
+      "cut_short": false,
+      "handover_sha256": "885731903187c92be83477bc69715d0f2dd04f32ed7ae2f68fcf758cea3c9847",
+      "fed_sha256": "75062ab6014332e3bd922b26651cd5b178b96151cdf29a083309cec9dd438800",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 3,
+      "take": "who-are-you-0.5.4/06",
+      "wake_end_sample": 584960,
+      "lag_ms": 360.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 360.0,
+      "cut_short": false,
+      "handover_sha256": "631bedb5ec68ed5436e311298329ddfe1b4bea1277c9b0d859f21cd2eee5b633",
+      "fed_sha256": "43073ebee946f12dd3e977451c1659b9f102154c2810472a171a2d60bf1b3aba",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 4,
+      "take": "who-are-you-0.5.4/07",
+      "wake_end_sample": 682240,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "223282bd901dcdc557ad9ded4de444ef54d32187abb2d79e92d9990290267076",
+      "fed_sha256": "ebd51742df95636ba234e63abdb8da6cb132a0ded9f542365dbd0856468d4d45",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 5,
+      "take": "who-are-you-0.5.4/09",
+      "wake_end_sample": 869120,
+      "lag_ms": 240.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 240.0,
+      "cut_short": false,
+      "handover_sha256": "f12199523d5e97e4b13788f7f164cfdb068eae9bba667151f00feb33e44da38c",
+      "fed_sha256": "1b1c9ebda7adae517bf86eef1142c27c06e93a7c2f4ab56e152e7a8299b65447",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 6,
+      "take": "who-are-you-0.5.4/10",
+      "wake_end_sample": 967680,
+      "lag_ms": 440.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 440.0,
+      "cut_short": false,
+      "handover_sha256": "c150e4d2eb0302fb214a36e3b06c446e5b81e0fcb7172ad61f7e39de66c1e490",
+      "fed_sha256": "0c3c71412b2186202d00c2c6f20325eb700e37f8e71000010a42533abb78d3b1",
+      "final": "",
+      "cassette": null
+    }
+  ]
+}

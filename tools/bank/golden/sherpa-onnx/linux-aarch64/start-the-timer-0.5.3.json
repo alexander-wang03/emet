@@ -1,0 +1,138 @@
+{
+  "format": "emet-golden/1",
+  "recording": "start-the-timer-0.5.3",
+  "sha256": "b47664bcecf3379e36acc542ac3883fae1cbf989dd4b106f369703216c8f6940",
+  "platform": "linux-aarch64",
+  "conditions": {
+    "threshold": null,
+    "start_mean": "default",
+    "cmninit": null,
+    "flags": [
+      "--replay",
+      "--transcribe",
+      "--stats"
+    ],
+    "engine": "sherpa-onnx",
+    "engine_version": "2.0.3"
+  },
+  "footer": {
+    "frames": 875,
+    "wakes": 8,
+    "turns": 8,
+    "name_cut": "1 of 8"
+  },
+  "wakes": [
+    {
+      "n": 1,
+      "take": "start-the-timer-0.5.3/01",
+      "wake_end_sample": 125440,
+      "lag_ms": 440.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 440.0,
+      "cut_short": false,
+      "handover_sha256": "0b948c3132c863a96e30092f767533eff0db46b9d6cfcc514bea754f55671904",
+      "fed_sha256": "bbe9e5c0e3ddfec3b8a45385d510ae2432cbc2c3894429fbfe3887bcc6dff366",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 2,
+      "take": "start-the-timer-0.5.3/02",
+      "wake_end_sample": 208640,
+      "lag_ms": 280.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 280.0,
+      "cut_short": false,
+      "handover_sha256": "4679c30b90b275a7c9c337633ee6780f7568afdfd09ac773ba9317481f592222",
+      "fed_sha256": "8360c3891da23ccfdd0b6ad51e8302cfe14d8fe9222303e84a6a9f241e9c965a",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 3,
+      "take": "start-the-timer-0.5.3/03",
+      "wake_end_sample": 300800,
+      "lag_ms": 400.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 400.0,
+      "cut_short": false,
+      "handover_sha256": "80c4ca0b2aa42e41bb7403dce225ccfaf160ed84cc3b575a58eb6f6ae8d8940c",
+      "fed_sha256": "c32e068b21829c161d5677b204423dbbf9949e43912144c4d22f6d19eb432d44",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 4,
+      "take": "start-the-timer-0.5.3/05",
+      "wake_end_sample": 492800,
+      "lag_ms": 480.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "93d7bfdaee80a17148a769f25c9f4f560cbc0cfc36a03ddee54c1f2db484773c",
+      "fed_sha256": "e53673f6210facbf690fe7cdbe290caf55b3cb8ab4213cc41cbca35573905d22",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 5,
+      "take": "start-the-timer-0.5.3/07",
+      "wake_end_sample": 682240,
+      "lag_ms": 360.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 360.0,
+      "cut_short": false,
+      "handover_sha256": "516eb64c513d651a341f846fc8babf40fe91f43e655bbec575dc3f8dac9eaad4",
+      "fed_sha256": "8a9cc2825db536fd0ba8389d0252aeb5249a3a3ebbba80d26d8a7375be026602",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 6,
+      "take": "start-the-timer-0.5.3/08",
+      "wake_end_sample": 776960,
+      "lag_ms": 320.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 320.0,
+      "cut_short": false,
+      "handover_sha256": "221153f9bd5a8f4ccf13438f8871bcdba8c86acc34efee83704cd3be4eb2d04a",
+      "fed_sha256": "b4a9e23de2956952376ffe7e07e7751fec31d8db112516a36e389ead35342834",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 7,
+      "take": "start-the-timer-0.5.3/09",
+      "wake_end_sample": 878080,
+      "lag_ms": 480.0,
+      "name_ms": 120.0,
+      "level_ms": 120.0,
+      "heard_ms": 480.0,
+      "cut_short": false,
+      "handover_sha256": "e60d1973527411282814e5092fb751a214ec178a2fff98226aa26ea8290e4bc0",
+      "fed_sha256": "f5fece79c0e4cceb0a57f99a8ac4f6d73c1f29690cfd02ca546112492b3a3d41",
+      "final": "",
+      "cassette": null
+    },
+    {
+      "n": 8,
+      "take": "start-the-timer-0.5.3/10",
+      "wake_end_sample": 968960,
+      "lag_ms": 440.0,
+      "name_ms": 0.0,
+      "level_ms": 0.0,
+      "heard_ms": 440.0,
+      "cut_short": false,
+      "handover_sha256": "3cf8c2ff8068daff0ef34172eeb087782656646e06dc3a0acf7fcc8d53496861",
+      "fed_sha256": "f1fdd112b00513a949e41438240e02392b9d496a3f1e69d3c9b9ee3aa965eff4",
+      "final": "",
+      "cassette": null
+    }
+  ]
+}
