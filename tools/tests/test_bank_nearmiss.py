@@ -10,6 +10,7 @@ the store's hashes to the packed assets skips without
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -192,11 +193,31 @@ def test_the_command_lists_writes_and_checks_with_a_dictionary_given(tmp_path, c
     assert "9 decoys for 10 near sounds, and 3 controls" in capsys.readouterr().out
     assert nm.main([*common, "--check", "--to", str(target)]) == 0
     doc = json.loads(target.read_text(encoding="utf-8"))
-    assert doc["made"]["dictionary"] == {"name": "test.dict", "sha256": bank_files.sha256_file(path)}
+    lf = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    assert doc["made"]["dictionary"] == {"name": "test.dict", "sha256": lf}
     doc["groups"][1]["phrases"][0]["text"] = "pay emet"
     target.write_text(nm.dump(doc), encoding="utf-8")
     assert nm.main([*common, "--check", "--to", str(target)]) == 1
     assert "is not what --write writes from this dictionary" in capsys.readouterr().err
+
+
+def test_a_dictionary_with_crlf_line_ends_names_the_same_list_as_one_with_lf(tmp_path, capsys, monkeypatch):
+    """pocketsphinx 5.1.1's Windows wheel ships its dictionary with CRLF and
+    its Linux wheels with LF; a list written on one platform must check on
+    the other (GitHub's Linux job failed on a raw hash, 2026-12-01)."""
+    monkeypatch.setattr(nm, "lm_rank", lambda _p: rank)
+    monkeypatch.setattr(label, "shipped_lexicon", lambda: LEXICON)
+    lm = tmp_path / "test.lm"
+    lm.write_bytes(b"a model the tests never read")
+    text = DICTIONARY.replace("\r\n", "\n").encode("utf-8")
+    crlf, plain = tmp_path / "crlf" / "test.dict", tmp_path / "lf" / "test.dict"
+    crlf.parent.mkdir()
+    plain.parent.mkdir()
+    crlf.write_bytes(text.replace(b"\n", b"\r\n"))
+    plain.write_bytes(text)
+    target = tmp_path / "nearmiss.json"
+    assert nm.main(["--dict", str(crlf), "--lm", str(lm), "--write", "--to", str(target)]) == 0
+    assert nm.main(["--dict", str(plain), "--lm", str(lm), "--check", "--to", str(target)]) == 0, capsys.readouterr().err
 
 
 # ========================================== the list in the repository

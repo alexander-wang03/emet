@@ -62,6 +62,7 @@ from it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -283,6 +284,17 @@ def lm_rank(path: Path) -> Callable[[str], float]:
 
 def sha256_of(path: Path) -> str:
     return bank_files.sha256_file(Path(path))
+
+
+def text_sha256_of(path: Path) -> str:
+    """A text file's sha256 with its line ends as LF, as generate.py's `text_sha256` takes it.
+
+    pocketsphinx 5.1.1's Windows wheel ships `cmudict-en-us.dict` with CRLF
+    line ends and its Linux wheels with LF (sha256 f25c7729 and 20b5c293 of
+    the same words, read 2026-12-01 on the laptop and the Pi), so a raw hash
+    named the platform that wrote the list and failed GitHub's Linux job.
+    """
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 # ============================================================ the decoy set
@@ -537,7 +549,7 @@ def build_list(phrase: str, dict_path: Path | None, lm_path: Path | None,
     made = {
         "by": "tools/bank/nearmiss.py",
         "pocketsphinx": pocketsphinx_version(),
-        "dictionary": {"name": Path(dict_path).name, "sha256": sha256_of(dict_path)},
+        "dictionary": {"name": Path(dict_path).name, "sha256": text_sha256_of(dict_path)},
         "rank": ({"name": Path(lm_path).name, "sha256": sha256_of(lm_path), "by": "unigram log probability"}
                  if lm_path is not None else None),
         "spellings": {word: [" ".join(p) for p in prons] for word, prons in spelled},

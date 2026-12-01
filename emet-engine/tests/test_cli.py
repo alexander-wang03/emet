@@ -1576,7 +1576,17 @@ def installed_and(*extra: tuple[str, str, str]):
 
     from emet_sdk.discovery import PluginRegistry
 
-    return PluginRegistry.from_entry_points([*entry_points(), *(EntryPoint(n, v, g) for g, n, v in extra)])
+    # One group at a time, as `discover()` reads them: on Python 3.11 the
+    # whole of `entry_points()` is a dict whose iteration is deprecated, and
+    # the suite turns that warning into a failure (GitHub's 3.11 job,
+    # 2026-12-01).
+    installed = [ep for group in _NINE_GROUPS for ep in entry_points(group=group)]
+    return PluginRegistry.from_entry_points([*installed, *(EntryPoint(n, v, g) for g, n, v in extra)])
+
+
+#: The nine entry point groups (CLAUDE.md, "Architecture in one paragraph").
+_NINE_GROUPS = ("emet.actuators", "emet.sensors", "emet.locomotion", "emet.wake", "emet.audio",
+                "emet.audio_out", "emet.stt", "emet.llm", "emet.tts")
 
 
 #: Another package's language model, the mock under another name, which

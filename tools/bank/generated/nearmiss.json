@@ -8,7 +8,7 @@
     "pocketsphinx": "5.1.1",
     "dictionary": {
       "name": "cmudict-en-us.dict",
-      "sha256": "f25c7729a26d294273c29aa3bbe8882c5c1dd08d8d716624aebd45ab52b542fc"
+      "sha256": "20b5c293e1f311fb375fe067e500ec5636f4fc7af5594967263696def9b23bfe"
     },
     "rank": {
       "name": "en-us.lm.bin",
