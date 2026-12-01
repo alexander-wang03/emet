@@ -83,7 +83,7 @@
 
 # What label.py imports
 faster-whisper==1.2.1
-ctranslate2==4.9.0           # Dependabot's #20, 2026-11-27, past its seven-day wait
+ctranslate2==4.9.1           # Dependabot's #20, 2026-11-27, past its seven-day wait
 pocketsphinx==5.1.1          # the same version as the repo venv's wake extra
 huggingface_hub==2.4.0       # fetches the model at its pinned revision
 numpy==2.5.5
@@ -94,7 +94,7 @@ av==19.0.2                   # label.py hands whisper samples, so av decodes not
 cffi==2.1.1
 click==8.5.1
 colorama==0.4.6              # pulled in on Windows only
-filelock==4.2.12
+filelock==4.3.1
 flatbuffers==25.12.19
 fsspec==2026.9.0
 h11==0.16.0
@@ -103,10 +103,10 @@ httpcore2==2.16.2
 httpx2==2.16.2
 idna==3.20
 onnxruntime==1.32.0          # faster-whisper's voice filter, which label.py leaves off
-packaging==26.3
+packaging==26.4
 protobuf==7.36.2
 pycparser==3.12
-PyYAML==6.0.3
+PyYAML==6.0.4
 sounddevice==0.5.6           # pocketsphinx's dependency. label.py blocks its import, so no device opens
 tokenizers==0.23.3
 tqdm==4.70.1
