@@ -94,7 +94,7 @@ av==19.0.2                   # label.py hands whisper samples, so av decodes not
 cffi==2.1.1
 click==8.5.1
 colorama==0.4.6              # pulled in on Windows only
-filelock==4.2.12
+filelock==4.3.0
 flatbuffers==25.12.19
 fsspec==2026.9.0
 h11==0.16.0
