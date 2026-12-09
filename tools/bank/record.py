@@ -54,6 +54,21 @@ Why each rule holds:
                     tones on the laptop; `due=` is the Pi's clock as the
                     line was written. The terminal bell of `--bell` went
                     unheard in that sitting.
+    say ahead       with `--say-ahead S` each take's slot gains S seconds
+                    before its NOW, so sit.py `--say` can speak the line in
+                    the laptop's earbuds, then the ticks, then the NOW
+                    (the maintainer, 2026-12-09: "audibly told the line
+                    first", and the ticks 3 s into a 6 s take read as
+                    "stop"). The slot in the manifest runs from the start
+                    of that window, `prompt_every_s` is the slot as used,
+                    and `made_with` names S. The count-in never starts
+                    before the window, and a key pressed during it marks
+                    the take said before. The cue file then also has a
+                    `say` line at each window with the take's kind, its
+                    bracketed delivery and its text, and a `file`,
+                    `place` and `retakes` line where the prompter waits
+                    for a key (CUE_VERBS). The 100 s rule holds for the
+                    plan's own slots; the S of each slot is added to it.
     no sound on     a sound would be in the recording, so the prompter starts
     the Pi          no player. By default it writes no bell either. With
                     `--bell` it writes the terminal's bell at each NOW, which
@@ -135,7 +150,7 @@ temporary directory.
 Usage:
     python3 tools/bank/record.py PLAN [--bank ~/voicebank] [--only ID,...] [--from ID] [--bell]
     python3 tools/bank/record.py PLAN --again FILE_ID [--bank ~/voicebank] [--bell]
-    python3 tools/bank/record.py PLAN --dry-run [--bank DIR] [--dry-keys FILE:SLOT:KEY,...]
+    python3 tools/bank/record.py PLAN --dry-run [--bank DIR] [--dry-keys FILE:SLOT:KEY,...] [--say-ahead S]
     python3 tools/bank/record.py PLAN --check
     python3 tools/bank/record.py PLAN --close FILE_ID [--bank ~/voicebank]
 Exit:   0 every file recorded or checked, 1 a problem (printed), 2 a refusal
@@ -158,6 +173,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import uuid
 import wave
 from array import array
@@ -194,6 +210,17 @@ POLL_S = 0.005
 #: the plan's phrase says otherwise: about the time "hey emet, I want to"
 #: takes to say.
 PAUSE_SAY_S = 1.5
+#: The most --say-ahead gives a slot before its NOW.
+MAX_AHEAD_S = 10
+#: A bracket at the start of a take's text says how to say it ("[rising]"),
+#: and is never said (FORMAT.md).
+DELIVERY_RE = re.compile(r"^\[([a-z]+)\]\s*")
+#: The cue file's lines. `count` and `now` are timed; with --say-ahead,
+#: `say` opens a take's window, and `file`, `place` and `retakes` come
+#: where the prompter waits for a key. Fields after the first word are
+#: either plain (file id, slot, sample) or key=value, each value
+#: percent-quoted, so no value holds a space or an "=".
+CUE_VERBS = ("count", "now", "say", "file", "place", "retakes")
 
 #: FORMAT.md's kinds of a take and of a recording.
 TAKE_KINDS = ("wake_pause", "one_breath", "number", "short", "decoy", "pause",
@@ -294,14 +321,21 @@ class PlanFile:
     capture: dict = field(default_factory=dict)
     #: The controls this file sets away from the plan's, which the screen names.
     capture_own: dict = field(default_factory=dict)
+    #: Seconds of each slot before its NOW, given by --say-ahead.
+    ahead_s: float = 0.0
 
     @property
     def slots(self) -> int:
         return len(self.takes) + self.retake_slots
 
     @property
+    def slot_s(self) -> float:
+        """The slot as recorded, the plan's every_s and the seconds said ahead."""
+        return self.every_s + self.ahead_s
+
+    @property
     def seconds(self) -> int:
-        return int(round(self.lead_s + self.every_s * self.slots + TAIL_S))
+        return int(round(self.lead_s + self.slot_s * self.slots + TAIL_S))
 
 
 @dataclass
@@ -469,6 +503,30 @@ def parse_plan(doc: dict, path: Path | None = None) -> Plan:
         raise PlanError("\n".join(problems))
     return Plan(id=pid, title=doc.get("title", pid), speaker=speaker, device=device,
                 positions=positions, files=files, path=path, capture=baseline)
+
+
+def say_ahead(plan: Plan, seconds: float) -> Plan:
+    """The plan with each slot S seconds longer, the S before its NOW, so
+    sit.py --say can speak the line first. PlanError lists each problem."""
+    s = float(seconds)
+    if not (math.isfinite(s) and 0 < s <= MAX_AHEAD_S):
+        raise PlanError(f"--say-ahead {seconds}: give seconds above 0 and up to {MAX_AHEAD_S}")
+    files = [replace(f, ahead_s=s) for f in plan.files]
+    problems = []
+    for f in files:
+        exact = f.lead_s + f.slot_s * f.slots + TAIL_S
+        if abs(exact - round(exact)) > 1e-9:
+            problems.append(f"{f.id}: {exact:g} s with --say-ahead {s:g} is not a whole number of seconds, "
+                            "which arecord's -d needs")
+    if problems:
+        raise PlanError("\n".join(problems))
+    return replace(plan, files=files)
+
+
+def delivery_of(text: str) -> tuple[str | None, str]:
+    """(the bracketed delivery, the words said), as "[rising] hey emet" gives ("rising", "hey emet")."""
+    m = DELIVERY_RE.match(text)
+    return (m.group(1), text[m.end():]) if m else (None, text)
 
 
 def text_sha256(raw: bytes) -> str:
@@ -814,6 +872,14 @@ class Screen:
         self._take = (f.id, self._head(f, slot, entry, pos), instruction, words)
         self._write(ring + self.CLEAR + self._render(*self._take[1:], None, upcoming))
 
+    def listen(self, f: PlanFile, slot: int, entry: "Entry", pos: int, now_at: int,
+               upcoming: "Entry | None" = None) -> None:
+        """The take whose line the laptop speaks now, before its NOW at now_at."""
+        t = entry.take
+        instruction = (f"LISTEN: at NOW, {INSTRUCTIONS[t.kind]}" + ("   (again)" if entry.retake_of else ""))
+        self._take = (f.id, self._head(f, slot, entry, pos), instruction, t.text)
+        self._write(self.CLEAR + self._render(*self._take[1:], None, upcoming))
+
     def note(self, text: str) -> None:
         self._write(text + "\n")
 
@@ -852,6 +918,11 @@ class DryScreen:
                 line += "   (bell)"
         print(f"  {pos / RATE:6.1f} s  {pos:>8}  {slot + 1:02d}.{part}  {line}", file=self.out)
 
+    def listen(self, f: PlanFile, slot: int, entry: "Entry", pos: int, now_at: int,
+               upcoming: "Entry | None" = None) -> None:
+        print(f"  {pos / RATE:6.1f} s  {pos:>8}  {slot + 1:02d}.s  said ahead, {(now_at - pos) / RATE:g} s "
+              "to its NOW", file=self.out)
+
     def note(self, text: str) -> None:
         print(text, file=self.out)
 
@@ -864,10 +935,12 @@ class CueScreen:
     file from the laptop. A cue that cannot be written is lost; the
     recording never waits for it."""
 
-    def __init__(self, inner, path: Path, wall: Callable[[], float] = time.time) -> None:
+    def __init__(self, inner, path: Path, wall: Callable[[], float] = time.time, spoken: bool = False) -> None:
         self.inner = inner
         self.path = path
         self.wall = wall
+        #: With --say-ahead: the `say`, `file`, `place` and `retakes` lines too.
+        self.spoken = spoken
         path.parent.mkdir(parents=True, exist_ok=True)
 
     def _cue(self, line: str) -> None:
@@ -890,13 +963,61 @@ class CueScreen:
             self._cue(f"now {f.id} {slot + 1} {pos} due={self.wall():.3f}")
         self.inner.show(f, slot, entry, part, pos, upcoming=upcoming)
 
+    def listen(self, f: PlanFile, slot: int, entry: "Entry", pos: int, now_at: int,
+               upcoming: "Entry | None" = None) -> None:
+        """The `say` line, with the take's kind, delivery and text, and `until=`,
+        the Pi's clock at its NOW, so the laptop can end the line before the NOW tone."""
+        wall = self.wall()
+        t = entry.take
+        delivery, words = delivery_of(t.text)
+        fields = {"kind": t.kind, "delivery": delivery or "", "text": words,
+                  "again": "1" if entry.retake_of else "0",
+                  "hold": f"{t.pause_s:g}" if t.kind == "pause" and t.pause_s is not None else "",
+                  "for": f"{f.every_s:g}"}
+        self._cue(f"say {f.id} {slot + 1} {pos} due={wall:.3f} until={wall + (now_at - pos) / RATE:.3f} "
+                  + cue_fields(fields))
+        tell(self.inner, "listen", f, slot, entry, pos, now_at, upcoming=upcoming)
+
+    def file(self, f: PlanFile) -> None:
+        """The `file` line, at a file's start screen, which waits for Enter."""
+        if self.spoken:
+            kinds = {t.kind for t in f.takes}
+            long = f.takes[0] if len(kinds) == 1 and kinds <= LONG_KINDS else None
+            self._cue(f"file {f.id} due={self.wall():.3f} " + cue_fields({
+                "kind": f.kind, "where": where_line(f), "take": long.kind if long else "",
+                "text": long.text if long else "", "for": f"{f.every_s:g}" if long else ""}))
+
+    def place(self, f: PlanFile, ask: bool) -> None:
+        """The `place` line, at a new place, before the metres are asked for there."""
+        if self.spoken:
+            self._cue(f"place {f.id} due={self.wall():.3f} " + cue_fields({"where": where_line(f),
+                                                                           "ask": "1" if ask else "0"}))
+
+    def retakes(self, f: PlanFile, n: int) -> None:
+        """The `retakes` line, for takes left over, which wait for Enter or s."""
+        if self.spoken:
+            self._cue(f"retakes {f.id} due={self.wall():.3f} " + cue_fields({"n": str(n)}))
+
     def note(self, text: str) -> None:
         self.inner.note(text)
 
 
-def with_cues(screen, path: Path | None):
+def cue_fields(fields: dict[str, str]) -> str:
+    """key=value words, each value percent-quoted, so none holds a space or an "="."""
+    return " ".join(f"{k}={urllib.parse.quote(v, safe='')}" for k, v in fields.items())
+
+
+def tell(screen, name: str, *args, **kwargs) -> None:
+    """Call the screen's method of this name, when it has one; a screen
+    from before --say-ahead has no `listen`, `file`, `place` or `retakes`."""
+    method = getattr(screen, name, None)
+    if method is not None:
+        method(*args, **kwargs)
+
+
+def with_cues(screen, path: Path | None, spoken: bool = False):
     """The screen, with its cues written to path when one is named."""
-    return screen if path is None else CueScreen(screen, path.expanduser())
+    return screen if path is None else CueScreen(screen, path.expanduser(), spoken=spoken)
 
 
 def prompt_words(t: PlanTake, part: int) -> str:
@@ -1271,9 +1392,10 @@ def manifest_head(f: PlanFile, plan: Plan, device: str, level: str | None,
         "distance": w["distance"], "distance_m": w.get("distance_m"), "facing": w.get("facing"),
         "speaker": plan.speaker, "noise": w.get("noise"),
         "kind": f.kind,
-        "lead_s": _num(f.lead_s), "prompt_every_s": _num(f.every_s),
+        "lead_s": _num(f.lead_s), "prompt_every_s": _num(f.slot_s),
         # manifest.plan_of reads the plan back from this text, and replay.py takes a plan as one sitting.
         "made_with": f"tools/bank/record.py, plan {plan.id}" + (
+            f"; each prompt said {f.ahead_s:g} s ahead of its NOW" if f.ahead_s else "") + (
             "; says again " + ", ".join(sorted({str(e.retake_of) for e in f.entries})) if f.entries else "") + (
             f"; again for {f.replaces}" if f.replaces else ""),
         "takes": [],
@@ -1396,17 +1518,22 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
         return dict(d, takes=[{k: v for k, v in t.items() if k != "_entry"} for t in d["takes"]])
 
     def start_of(k: int) -> int:
-        return int(round((f.lead_s + f.every_s * k) * RATE))
+        """Slot k's first sample, its NOW, or with --say-ahead the start of its window."""
+        return int(round((f.lead_s + f.slot_s * k) * RATE))
+
+    def now_of(k: int) -> int:
+        """Slot k's NOW, f.ahead_s after its start."""
+        return int(round((f.lead_s + f.slot_s * k + f.ahead_s) * RATE))
 
     def upcoming(k: int) -> Entry | None:
         """The take slot k will ask for, as the queue stands now."""
         return queue[k] if k < min(len(queue), f.slots) else None
 
     def count_in(k: int, after: int) -> None:
-        """3, 2, 1 before slot k's prompt, a second apart, never before what
+        """3, 2, 1 before slot k's NOW, a second apart, never before what
         is on screen now was shown. The prompt's own sample is unchanged."""
         for n_left in COUNT_IN:
-            at = start_of(k) - n_left * RATE
+            at = now_of(k) - n_left * RATE
             if at < after:
                 continue
             pos = wait_until(at, k - 1)
@@ -1420,7 +1547,8 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
         screen.waiting(f, upcoming(0), 0)
         shown_at = 0
         for k in range(f.slots):
-            count_in(k, shown_at)
+            if not f.ahead_s:
+                count_in(k, shown_at)
             start = start_of(k)
             pos = wait_until(start, k - 1)
             if last is not None:
@@ -1435,17 +1563,26 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
                 shown[k] = rec
                 last = rec
             write_json(man, public(doc))
+            if f.ahead_s:
+                # The window: the line is spoken on the laptop, then the
+                # count-in, then the NOW. A key pressed in it marks the
+                # take said before, the one the speaker has just said.
+                if entry is not None:
+                    tell(screen, "listen", f, k, entry, pos, now_of(k), upcoming=upcoming(k + 1))
+                count_in(k, start)
+                pos = wait_until(now_of(k), k - 1)
             screen.show(f, k, entry, 1, pos, upcoming=upcoming(k + 1))
-            shown_at = start
+            now = now_of(k)
+            shown_at = now
             if entry is not None and entry.take.kind == "pause":
                 say = entry.take.say_s if entry.take.say_s is not None else PAUSE_SAY_S
-                shown_at = start + int(round(say * RATE))
+                shown_at = now + int(round(say * RATE))
                 wait_until(shown_at, k)
                 screen.show(f, k, entry, 2, est.position(clock.now()), upcoming=upcoming(k + 1))
-                shown_at = start + int(round((say + entry.take.pause_s) * RATE))
+                shown_at = now + int(round((say + entry.take.pause_s) * RATE))
                 wait_until(shown_at, k)
                 screen.show(f, k, entry, 3, est.position(clock.now()), upcoming=upcoming(k + 1))
-        end = int(round((f.lead_s + f.every_s * f.slots) * RATE))
+        end = int(round((f.lead_s + f.slot_s * f.slots) * RATE))
         pos = wait_until(end, f.slots - 1)
         if last is not None:
             last["slot"]["end"] = pos
@@ -1622,7 +1759,7 @@ def retake_files(f: PlanFile, entries: list[Entry], round_no: int) -> list[PlanF
         out.append(PlanFile(id=f.id + suffix, kind=f.kind, at=f.at, where=f.where, every_s=f.every_s,
                             lead_s=f.lead_s, retake_slots=f.retake_slots, takes=[e.take for e in chunk],
                             say=f"retakes of {f.id}", entries=chunk, capture=f.capture,
-                            capture_own=f.capture_own))
+                            capture_own=f.capture_own, ahead_s=f.ahead_s))
     return out
 
 
@@ -1736,6 +1873,7 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
                 screen.note(f"{f.id}: recorded already, skipped")
                 out.skipped.append(f.id)
                 continue
+            tell(screen, "file", f)
             answer = keys.ask(f"\nnext: {f.id}, {f.seconds} s, {len(f.takes)} takes at {where_line(f)}"
                               + (f". {f.say}" if f.say else "")
                               + f"\nEnter starts it, s skips it, q ends the sitting ({i + 1} of {len(files)})")
@@ -1746,7 +1884,9 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
                 continue
             if f.at != place:
                 place = f.at
-                metres = None if f.where.get("distance_m") is not None else ask_metres(f, keys, screen)
+                given = f.where.get("distance_m") is not None
+                tell(screen, "place", f, not given)
+                metres = None if given else ask_metres(f, keys, screen)
             if metres is not None:
                 f = replace(f, where=dict(f.where, distance_m=metres))
             pending = [f]
@@ -1771,6 +1911,7 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
                 if res.leftover:
                     round_no += 1
                     more = retake_files(cur, res.leftover, round_no)
+                    tell(screen, "retakes", cur, len(res.leftover))
                     ans = keys.ask(f"{len(res.leftover)} retake(s) left over from {cur.id}. Stay where you are: "
                                    f"Enter records them now ({', '.join(m.id for m in more)}), s leaves them")
                     if ans == "go":
@@ -1871,9 +2012,14 @@ def main(argv: list[str] | None = None) -> int:
                     "Nothing plays on the Pi")
     ap.add_argument("--cues", type=Path, help="add a line to this file at each count and each NOW, for "
                     "tools/bank/sit.py to sound on the laptop")
+    ap.add_argument("--say-ahead", type=float, metavar="S", help="give each slot S more seconds before its NOW, "
+                    "in which tools/bank/sit.py --say speaks the line on the laptop; with --cues, write each "
+                    "take's text and kind for it")
     args = ap.parse_args(argv)
     try:
         plan = load_plan(args.plan)
+        if args.say_ahead is not None:
+            plan = say_ahead(plan, args.say_ahead)
     except (OSError, ValueError, PlanError) as exc:
         print(f"record: {args.plan}:\n{exc}", file=sys.stderr)
         return 2
@@ -1910,7 +2056,7 @@ def main(argv: list[str] | None = None) -> int:
         if plan.capture:
             print("dry run: amixer is not run; each capture control starts as the plan has it")
             capture = Capture(plan, DryMixer(card or "", plan.capture), note=print, state_path=None)
-        dry = dict(clock=VirtualClock(), screen=with_cues(DryScreen(bell=args.bell), args.cues),
+        dry = dict(clock=VirtualClock(), screen=with_cues(DryScreen(bell=args.bell), args.cues, spoken=bool(args.say_ahead)),
                    keys=ScriptedKeys(parse_dry_keys(args.dry_keys)), recorder=recorder,
                    device=args.device, level=lambda d: None, capture=capture)
         if args.again:
@@ -1980,7 +2126,8 @@ def main(argv: list[str] | None = None) -> int:
         install_stop_signals()
         try:
             with TerminalKeys() as keys:
-                real = dict(clock=RealClock(), screen=with_cues(Screen(plain=args.plain, bell=args.bell), args.cues), keys=keys,
+                real = dict(clock=RealClock(), keys=keys,
+                            screen=with_cues(Screen(plain=args.plain, bell=args.bell), args.cues, spoken=bool(args.say_ahead)),
                             recorder=recorder, device=args.device, capture=capture)
                 if args.again:
                     res = run_again(plan, bank, args.again, **real)

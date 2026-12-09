@@ -43,9 +43,9 @@ is never used.
 
 ```sh
 # On the laptop, from emet/, with earbuds or headphones in: the tones once, to set the volume, then the sitting.
-python tools/bank/sit.py --test-tone
-python tools/bank/sit.py tools/bank/plans/v1-sitting-1.json
-python tools/bank/sit.py tools/bank/plans/v1-sitting-2.json --tree '~/emet-ci/sitting/emet'   # the tree run.py --sitting-prepare bank printed
+python tools/bank/sit.py --test-tone --say
+python tools/bank/sit.py tools/bank/plans/v1-sitting-2.json --say --tree '~/emet-ci/sitting/emet'   # the tree run.py --sitting-prepare bank printed
+python tools/bank/sit.py tools/bank/plans/v1-sitting-1.json   # tones only, the slots as the plan gives them
 # On the laptop, in a tools venv made from requirements.txt:
 <tools-venv>/python tools/bank/label.py --bank ../voicebank
 ```
@@ -63,7 +63,17 @@ A cue that arrives late is dropped, so a stall never sounds as one burst; when t
 cue connection ends, two low tones sound, the terminal says so and it is
 started again; a tone that fails to play is said at once. `sit.py` refuses
 a dry run, whose cues would all come at once: `--test-tone` tries the
-tones. The terminal bell of `record.py --bell` still works for a terminal
+tones. With `--say` the laptop also speaks each line in the earbuds, the
+take's words with any delivery first ("Say it rising: ..."), the next file
+and where to stand, so the terminal need not be read: it passes
+`--say-ahead 5` to `record.py`, whose cue file then carries each take's
+kind, delivery and text, and each slot gains 5 s before its NOW, about 16
+and 20 minutes more audio for sittings 1 and 2. Every line is rendered
+before the prompter starts, in Deepgram's `aura-2-thalia-en` with the key
+from `keys.env` and kept in `~/.cache/emet/sit-voice/` so a second sitting
+sends nothing, or in Windows' own voice without a key or network; a line
+that would run past its NOW is cut there and the screen still shows it.
+The terminal bell of `record.py --bell` still works for a terminal
 that rings, and went unheard in the first sitting, 2026-11-25. That
 sitting recorded `v1s1-02-a-near-wake-1` at 6 s a take; resuming the plan
 skips it, so record it again first with `--again v1s1-02-a-near-wake-1`.

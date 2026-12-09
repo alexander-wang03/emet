@@ -1501,3 +1501,155 @@ def test_a_place_the_plan_measured_is_never_asked(tmp_path):
     bank = make_bank(tmp_path)
     run(record.parse_plan(doc), bank, keys=keys)
     assert keys.asked == [] and manifest(bank, "t-01")["distance_m"] == 2.5
+
+
+# ------------------------------------------------------------------ --say-ahead: the line first, then the NOW
+
+def said_ahead(s=4):
+    return record.say_ahead(record.load_plan(TRIAL), s)
+
+
+def record_cue(line):
+    """A cue line's key=value fields, unquoted."""
+    import urllib.parse
+    return {k: urllib.parse.unquote(v) for k, eq, v in (w.partition("=") for w in line.split()[1:]) if eq}
+
+
+def test_say_ahead_gives_each_slot_s_more_before_its_now_and_the_file_follows(tmp_path):
+    """Each slot starts S before its NOW and lasts every_s + S; the count-in
+    sits inside the window, never in the take before; arecord's -d and every
+    slot follow."""
+    bank = make_bank(tmp_path)
+    inner = ListScreen()
+    res = run(said_ahead(4), bank, screen=record.CueScreen(inner, tmp_path / "cues.txt", wall=lambda: 0.0, spoken=True))
+    assert not res.problems
+    s = 16000
+    (proc,) = FakeProc.launched
+    assert proc.cmd[proc.cmd.index("-d") + 1] == str(5 + 12 * 4 + 1)
+    doc = manifest(bank, "trial-30s-01-a-near")
+    assert [(t["slot"]["start"], t["slot"]["end"]) for t in doc["takes"]] == [
+        ((5 + 12 * k) * s, (5 + 12 * (k + 1)) * s) for k in range(3)]
+    assert [pos for _f, _k, _e, part, pos in inner.shows if part == 1] == [(9 + 12 * k) * s for k in range(4)]
+    assert inner.counts == [("trial-30s-01-a-near", k, n, (9 + 12 * k - n) * s) for k in range(3) for n in (3, 2, 1)]
+    assert all((5 + 12 * k) * s <= pos < (9 + 12 * k) * s for _f, k, _n, pos in inner.counts)
+    assert doc["prompt_every_s"] == 12 and doc["frames"] == 54 * s
+    assert doc["made_with"] == "tools/bank/record.py, plan trial-30s; each prompt said 4 s ahead of its NOW"
+
+
+def test_a_file_said_ahead_reads_in_check_label_and_replay(tmp_path):
+    """check.py passes it, the bank's reader, which replay.py uses, reads it
+    and its plan, and label.py labels each take of it."""
+    import manifest as bank_files
+    bank = make_bank(tmp_path)
+    run(said_ahead(4), bank, keys=record.ScriptedKeys({("trial-30s-01-a-near", 1): "r"}))
+    lines, good, bad = check.check(bank, [], False)
+    assert (good, bad) == (1, 0), lines
+    doc = bank_files.read(bank / "manifests" / "trial-30s-01-a-near.json", "manifest")
+    assert bank_files.plan_of(doc) == "trial-30s" and len(doc["takes"]) == 4
+    x = label.load_samples(bank / "audio" / "trial-30s-01-a-near.wav")
+    out = label.label_recording(doc, x, transcribe=None, whisper_by=None, lexicon={"emet": ("EH M EH T",)},
+                                aligner=lambda *a: {"unknown": [], "seg": None, "words": [], "phones": [],
+                                                    "failed": "a stand-in"})
+    assert sorted(out["takes"]) == [t["id"] for t in doc["takes"]]
+
+
+class KeyInWindow(record.ScriptedKeys):
+    """r pressed once, while the line of slot `window` is spoken."""
+
+    def __init__(self, listened, window):
+        super().__init__({})
+        self.listened, self.window, self.pressed = listened, window, False
+        self.polls, self.shown = [], []
+
+    def poll(self, file_id, slot):
+        self.polls.append((len(self.listened), len(self.shown), slot))
+        if not self.pressed and self.listened and self.listened[-1] == self.window and slot == self.window - 1:
+            self.pressed = True
+            return "r"
+        return None
+
+    def in_windows(self):
+        """The slots polled while a window was open, after slot k's listen and before its NOW."""
+        return {(listened - 1, slot) for listened, shown, slot in self.polls if listened > shown}
+
+
+class ListenScreen(ListScreen):
+    def __init__(self):
+        super().__init__()
+        self.listened = []
+
+    def listen(self, f, slot, entry, pos, now_at, upcoming=None):
+        self.listened.append(slot)
+        self.events.append((pos, f"listen {slot}"))
+
+
+def test_a_key_in_the_window_marks_the_take_just_said_and_its_retake_cue_carries_its_text(tmp_path):
+    """While slot 3's line is spoken, r marks take 2, the one said last; its
+    retake goes to the end, and that slot's cue carries take 2's own text."""
+    bank = make_bank(tmp_path)
+    cues = tmp_path / "cues.txt"
+    inner = ListenScreen()
+    keys = KeyInWindow(inner.listened, 2)
+    inner.on_show = lambda f, slot, entry, part, pos: keys.shown.append(slot) if part == 1 else None
+    run(said_ahead(4), bank, screen=record.CueScreen(inner, cues, wall=lambda: 0.0, spoken=True), keys=keys)
+    assert keys.in_windows() == {(0, -1), (1, 0), (2, 1), (3, 2)}  # through each window, the take before
+    takes = manifest(bank, "trial-30s-01-a-near")["takes"]
+    assert [t["exclude"] is not None for t in takes] == [False, True, False, False]
+    assert takes[3]["retake_of"] == takes[1]["id"]
+    say = [record_cue(ln) for ln in cues.read_text(encoding="utf-8").splitlines() if ln.startswith("say ")]
+    assert [c["text"] for c in say] == ["hey emet, what time is it", "hey emet ... how far away is the moon",
+                                        "hey emma, are you still there", "hey emet ... how far away is the moon"]
+    assert [(c["kind"], c["again"]) for c in say] == [("one_breath", "0"), ("wake_pause", "0"), ("decoy", "0"),
+                                                      ("wake_pause", "1")]
+    assert inner.listened == [0, 1, 2, 3]
+
+
+def test_the_spoken_cues_name_the_file_the_place_and_each_take_with_its_delivery(tmp_path):
+    cues = tmp_path / "logs" / "cues.txt"
+    assert record.main([str(SITTINGS[1]), "--dry-run", "--bank", str(tmp_path / "dry"), "--cues", str(cues),
+                        "--say-ahead", "4", "--only", "v1s2-01-a-near-room-tone,v1s2-31-a-near-intonation"]) == 0
+    lines = cues.read_text(encoding="utf-8").splitlines()
+    verbs = [ln.split()[0] for ln in lines]
+    assert verbs[:3] == ["file", "place", "say"] and verbs.count("file") == 2 and verbs.count("place") == 1
+    first = record_cue(lines[0])
+    assert (first["kind"], first["take"], first["for"]) == ("room_tone", "room_tone", "60")
+    assert record_cue(lines[1])["where"] == "room-a, near, facing the robot" and record_cue(lines[1])["ask"] == "1"
+    say = [record_cue(ln) for ln in lines if ln.startswith("say ")]
+    rising = [c for c in say if c["delivery"] == "rising"]
+    assert len(rising) == 4 and all(c["kind"] == "one_breath" and c["text"].startswith("hey emet, ") for c in rising)
+    assert all("[" not in c["text"] for c in say)
+    for c in say:
+        assert abs(float(c["until"]) - float(c["due"]) - 4) < 0.5  # the dry run's wall clock runs on as it writes
+
+
+def test_without_say_ahead_the_cue_file_holds_only_counts_and_nows(tmp_path):
+    cues = tmp_path / "cues.txt"
+    assert record.main([str(SITTINGS[1]), "--dry-run", "--bank", str(tmp_path / "dry"), "--cues", str(cues),
+                        "--only", "v1s2-31-a-near-intonation"]) == 0
+    assert {ln.split()[0] for ln in cues.read_text(encoding="utf-8").splitlines()} == {"count", "now"}
+
+
+@pytest.mark.parametrize("s, says", [(0, "above 0"), (11, "up to 10"), (float("nan"), "above 0"),
+                                     (0.3, "not a whole number of seconds")])
+def test_a_say_ahead_that_cannot_be_recorded_is_refused(s, says):
+    with pytest.raises(record.PlanError, match=says):
+        said_ahead(s)
+
+
+def test_say_ahead_keeps_a_pause_takes_hold_after_its_now(tmp_path):
+    bank = make_bank(tmp_path)
+    screen = ListScreen()
+    run(record.say_ahead(record.parse_plan(minimal_plan(["z"])), 3), bank, screen=screen)
+    parts = [(part, pos) for _f, slot, entry, part, pos in screen.shows if slot == 0]
+    assert parts == [(1, 128000), (2, 128000 + 24000), (3, 128000 + 48000)]
+    assert manifest(bank, "t-01")["takes"][0]["slot"]["start"] == 80000
+
+
+def test_both_sittings_check_and_dry_run_with_say_ahead(tmp_path, capsys):
+    for p in SITTINGS:
+        assert record.main([str(p), "--check", "--say-ahead", "4"]) == 0
+    assert record.main([str(SITTINGS[0]), "--dry-run", "--bank", str(tmp_path / "d"), "--say-ahead", "4",
+                        "--only", "v1s1-04-a-near-one-breath-1"]) == 0
+    assert "01.s  said ahead, 4 s to its NOW" in capsys.readouterr().out
+    plan = record.say_ahead(record.load_plan(SITTINGS[0]), 4)
+    assert plan.seconds == record.load_plan(SITTINGS[0]).seconds + 4 * sum(f.slots for f in plan.files)

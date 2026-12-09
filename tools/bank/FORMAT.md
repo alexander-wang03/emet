@@ -77,12 +77,17 @@ so a reader refuses a file it was not written for.
   does not know is a problem, so a typo cannot pass as a new field.
 - `slot` is in samples from the recording's first sample: where the prompt
   for the take began and where the next one began. The words lie inside it.
+  A file recorded with `record.py --say-ahead S` starts each slot S seconds
+  before its NOW, while the laptop speaks the line; `prompt_every_s` is
+  then the slot as used, the plan's own length and S, and `made_with`
+  adds `; each prompt said S s ahead of its NOW`.
 - `distance` is the words the record gives ("near", "about 3 m");
   `distance_m` is a number only when one was measured; `record.py` asks
   for it at each new place.
 - `exclude` is null, or `{"reason": "...", "date": "..."}`.
 - `made_with` says what prompted the recording. `record.py` writes
-  `tools/bank/record.py, plan ID`, then `; says again ...` and
+  `tools/bank/record.py, plan ID`, then `; each prompt said S s ahead of
+  its NOW`, `; says again ...` and
   `; again for ID` where they apply. `manifest.plan_of` reads the plan
   back, and `replay.py` takes a plan's recordings as one sitting.
 
