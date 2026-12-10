@@ -59,7 +59,7 @@ inside a line is passed over.
 
 **The name.** The voice is sent "emet" as SAY_SPELLING ("Ehmet"), so it
 says EH-met as the maintainer does, and sitting 1's decoy "Emmett" as
-SAY_DECOY_SPELLING ("Emmuht"), so the decoy, EH-muht, never sounds like the
+SAY_DECOY_SPELLING ("Emmet", picked by ear), so the decoy never sounds like the
 name; the screen, the cue file and every manifest keep the words as
 written. `--say-test` plays "hey emet" in each spelling of SPELLINGS, then
 "Say only this: hey Emmett" in each of DECOY_SPELLINGS, numbered on through
@@ -219,18 +219,15 @@ SAY_SPELLING = "Ehmet"
 DECOY_RE = re.compile(r"\bemmett\b", re.IGNORECASE)
 #: The decoy's spellings `--say-test` plays, after the name's.
 DECOY_SPELLINGS = ("Emmuht", "Emmet", "Emmut", "Emmyt")
-#: How the voice is given the decoy "Emmett". "Emmuht" is provisional,
-#: chosen by measurement as SAY_SPELLING was, in the line a sitting speaks:
-#: in "Say only this: hey Emmuht" the first vowel is an EH and the second
-#: has F1 about 470 Hz and F2 about 1960, a reduced vowel, where the name's
-#: second vowel has about 730 and 2100, so the decoy is EH-muht and the
-#: name EH-met. In the same line "Emmet" opened the second vowel to F1 800
-#: to 1000, and "Emmut", "Emmyt" and "Emmett" itself kept it near the
-#: name's; "Emmitt", "Emmit", "Em-it" and "Em-mit" kept an EH in "hey X",
-#: "Emitt" began with an EE and "Emmott" put 0.4 s of silence after "hey"
-#: (LPC formants of the renders, laptop, 2026-12-09 and 10).
+#: How the voice is given the decoy "Emmett": "Emmet", the maintainer's
+#: pick by ear in `--say-test` (2026-12-10: of the four, "Emmet",
+#: "Emmut" and "Emmyt" sounded right as "Emmett" and "Emmuht" did not).
+#: Of those three, "Emmet" measured least like the name: in "Say only
+#: this: hey Emmet" its second vowel opened to F1 800 to 1000 Hz where the
+#: name's has about 730, while "Emmut" and "Emmyt" kept the name's vowel
+#: in both lines (LPC formants of the renders, laptop, 2026-12-09 and 10).
 #: `--say-decoy-spelling` names another.
-SAY_DECOY_SPELLING = "Emmuht"
+SAY_DECOY_SPELLING = "Emmet"
 #: Both words in one pass, so neither spelling is read again as the other word.
 _RESPELT_RE = re.compile(f"{NAME_RE.pattern}|{DECOY_RE.pattern}", re.IGNORECASE)
 

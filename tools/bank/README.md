@@ -72,7 +72,7 @@ kind, delivery and text, and each slot gains 5 s before its NOW, 17 min
 35 s and 23 min 5 s more audio for sittings 1 and 2 (21 min 6 s and 27
 min 42 s at `--say-ahead 6`). The voice is sent the name as `Ehmet`, so
 it says EH-met where it said EE-met, and sitting 1's decoy "Emmett" as
-`Emmuht`, which it said with the name's vowels; the screen, the cue file
+`Emmet` (picked by ear, 2026-12-10), since it said "Emmett" with the name's vowels; the screen, the cue file
 and the manifests keep the words as written. `--say-test` plays "hey
 emet" in each candidate spelling, then both decoys that hold "Emmett" in
 each decoy spelling, numbered on through both with each number said
