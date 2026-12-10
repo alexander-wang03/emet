@@ -78,14 +78,22 @@ Why each rule holds:
     the sheet       `--check` prints the plan with each take numbered through
                     the sitting, and each screen shows that number, so the
                     speaker can read along from paper.
-    retakes         `r` marks the take on screen as fluffed and `p` the one
-                    before it. The take keeps its slot and gains an
-                    exclusion with its reason, and its prompt goes again at
-                    the end of the file, into a slot the plan held back for
-                    it. A retake that finds no slot left is recorded at the
-                    same place in a file of its own, straight after, whose
-                    `made_with` names the takes it says again (manifest.py
-                    lets `retake_of` name a take of the same file only).
+    retakes         `r` marks the take said last as fluffed, and `p` the one
+                    before it: the take whose NOW came last, until the next
+                    take's NOW, so a slip can be marked while the next line
+                    is spoken (the maintainer, 2026-12-09: "There is not
+                    enough time after messing up a recording to press r").
+                    The take keeps its slot and gains an exclusion with its
+                    reason, and its prompt goes again at the end of the
+                    file, into a slot the plan held back for it. A retake
+                    that finds no slot left is recorded at the same place in
+                    a file of its own, straight after, whose `made_with`
+                    names the takes it says again (manifest.py lets
+                    `retake_of` name a take of the same file only). Each
+                    press writes a `mark` cue saying what it found
+                    (MARK_RESULTS), which sit.py confirms in the earbuds.
+                    An unused slot asks for nothing, so a take marked
+                    during one goes to the next slot or the file after.
     consent         a real run refuses a speaker whom the bank's `bank.json`
                     does not list with a consent file that exists.
     the lock        a real run holds the body runner's ~/emet-ci/lock for
@@ -220,7 +228,11 @@ DELIVERY_RE = re.compile(r"^\[([a-z]+)\]\s*")
 #: where the prompter waits for a key. Fields after the first word are
 #: either plain (file id, slot, sample) or key=value, each value
 #: percent-quoted, so no value holds a space or an "=".
-CUE_VERBS = ("count", "now", "say", "file", "place", "retakes")
+CUE_VERBS = ("count", "now", "say", "file", "place", "retakes", "mark")
+#: What a press of r or p found, as its `mark` cue says: a take marked with
+#: a slot left for it in this file, one marked with none left (it goes to a
+#: file of its own after this one), one marked already, or no take to mark.
+MARK_RESULTS = ("marked", "full", "already", "none")
 
 #: FORMAT.md's kinds of a take and of a recording.
 TAKE_KINDS = ("wake_pause", "one_breath", "number", "short", "decoy", "pause",
@@ -271,7 +283,7 @@ INSTRUCTIONS = {
     "room_response": "play the sweep on your phone at mouth height, then keep still",
 }
 
-KEYS_LINE = "r: say it again at the end   p: the one before   Ctrl-C: stop, the file runs on"
+KEYS_LINE = "r: redo the take you said last   p: the one before it   Ctrl-C: stop, the file runs on"
 EXCLUDE_REASON = "marked a retake at the prompter"
 #: Why --again excludes the takes of the recording it replaces.
 AGAIN_REASON = "the maintainer asked for this file again; recorded again as {new} (record.py --again)"
@@ -998,6 +1010,16 @@ class CueScreen:
         if self.spoken:
             self._cue(f"retakes {f.id} due={self.wall():.3f} " + cue_fields({"n": str(n)}))
 
+    def mark(self, f: PlanFile, slot: int, key: str, take: str | None, result: str, pos: int,
+             next_now: int | None) -> None:
+        """The `mark` line, at each press of r or p, with what it found and
+        `until=`, the Pi's clock at the next NOW, so the laptop confirms it
+        before that NOW. Written with or without --say-ahead."""
+        wall = self.wall()
+        until = "" if next_now is None else f" until={wall + (next_now - pos) / RATE:.3f}"
+        self._cue(f"mark {f.id} {slot + 1} {pos} due={wall:.3f}{until} "
+                  + cue_fields({"key": key, "take": take or "", "result": result}))
+
     def note(self, text: str) -> None:
         self.inner.note(text)
 
@@ -1483,20 +1505,41 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
     est = StartEstimate(wav, launched)
     queue = (list(f.entries) if f.entries else
              [Entry(t, number=f.first_number + i) for i, t in enumerate(f.takes)])
+    #: What each slot started so far asks for; None for a slot kept for a
+    #: retake that had none to ask, which takes nothing from the queue.
+    asked: list[Entry | None] = []
     shown: dict[int, dict] = {}
     marked: set[str] = set()
     write_json(man, doc)
 
-    def mark(slot: int) -> None:
-        rec = shown.get(slot)
-        if rec is None or rec["id"] in marked:
-            return
-        marked.add(rec["id"])
-        rec["exclude"] = {"reason": EXCLUDE_REASON, "date": today}
-        queue.append(Entry(rec["_entry"].take, retake_of=rec["id"], number=rec["_entry"].number))
-        res.marked += 1
-        write_json(man, public(doc))
-        screen.note(f"marked {rec['id']}: it is asked again at the end")
+    def used() -> int:
+        """Entries of the queue a slot has asked for."""
+        return sum(1 for e in asked if e is not None)
+
+    def mark(current: int, key: str, pos: int) -> None:
+        """r marks the take whose NOW came last, at or before slot `current`,
+        and p the take before it; the press is noted and cued either way."""
+        said = sorted(s for s in shown if s <= current)
+        pick = said[-1:] if key == "r" else said[-2:-1]
+        rec = shown[pick[0]] if pick else None
+        if rec is None:
+            result = "none"
+            screen.note(f"nothing to mark ({key})" + (" before the take said last" if said else " yet in this file"))
+        elif rec["id"] in marked:
+            result = "already"
+            screen.note(f"{rec['id']} is marked already ({key})")
+        else:
+            marked.add(rec["id"])
+            rec["exclude"] = {"reason": EXCLUDE_REASON, "date": today}
+            queue.append(Entry(rec["_entry"].take, retake_of=rec["id"], number=rec["_entry"].number))
+            res.marked += 1
+            write_json(man, public(doc))
+            result = "full" if len(queue) - used() > f.slots - len(asked) else "marked"
+            screen.note(f"marked {rec['id']} ({key}): " + (
+                "no slot is left in this file, so it is asked in a file of its own after it" if result == "full"
+                else "it is asked again at the end of this file"))
+        tell(screen, "mark", f, current, key, rec["id"] if rec else None, result, pos,
+             now_of(current + 1) if current + 1 < f.slots else None)
 
     def wait_until(sample: int, current: int) -> int:
         while True:
@@ -1504,12 +1547,8 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
             est.update(now)
             pos = est.position(now)
             key = keys.poll(f.id, current)
-            if key == "r":
-                mark(current)
-            elif key == "p":
-                earlier = [s for s in shown if s < current]
-                if earlier:
-                    mark(max(earlier))
+            if key in ("r", "p"):
+                mark(current, key, pos)
             if pos >= sample:
                 return pos
             clock.sleep(max(0.0, min(POLL_S, est.t0 + sample / RATE - now)))
@@ -1526,8 +1565,13 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
         return int(round((f.lead_s + f.slot_s * k + f.ahead_s) * RATE))
 
     def upcoming(k: int) -> Entry | None:
-        """The take slot k will ask for, as the queue stands now."""
-        return queue[k] if k < min(len(queue), f.slots) else None
+        """The take slot k asks for, as the queue stands now: a slot started
+        asks what it asked, and a slot not yet started the queue's next
+        entries in turn."""
+        if k < len(asked):
+            return asked[k]
+        i = used() + k - len(asked)
+        return queue[i] if k < f.slots and i < len(queue) else None
 
     def count_in(k: int, after: int) -> None:
         """3, 2, 1 before slot k's NOW, a second apart, never before what
@@ -1554,7 +1598,8 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
             if last is not None:
                 last["slot"]["end"] = pos
                 last = None
-            entry = queue[k] if k < len(queue) else None
+            entry = upcoming(k)
+            asked.append(entry)
             if entry is not None:
                 n += 1
                 rec = take_record(f, n, entry, pos)
@@ -1593,8 +1638,12 @@ def record_file(f: PlanFile, plan: Plan, bank: Path, *, clock, screen, keys, rec
         screen.note(f"stopped: the recorder runs to its fixed {f.seconds} s and is never signalled; waiting for it")
     write_json(man, public(doc))
     res.takes = len(doc["takes"])
-    res.leftover = queue[f.slots:]
-    res.unprompted = len(queue[:f.slots]) - res.takes
+    # Entries no slot asked for: those that would have fit in the slots not
+    # reached (a stopped file) were never prompted, the rest are retakes for
+    # a file of their own.
+    pending, free = queue[used():], f.slots - len(asked)
+    res.leftover = pending[free:]
+    res.unprompted = min(len(pending), free)
     try:
         code = proc.wait(timeout=f.seconds + 30)
     except subprocess.TimeoutExpired:

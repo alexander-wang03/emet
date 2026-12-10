@@ -2,7 +2,7 @@
  "format": "emet-bank-plan/1",
  "id": "v1-sitting-2",
  "title": "Bank v1, sitting 2 of 2: numbers, short answers, pauses and long turns in room A; a TV, facing away, about 5 m; room B near and about 3 m; and a block with the gain control off that holds the room responses",
- "note": "Positions name the distances the design's table gives; record.py asks for the tape's metres at each new place and writes them into each manifest's distance_m, and a number written into a position here is used as it stands. Each sitting records its own room tone, so either one stands without the other. The second voice's class is left out until someone gives written consent (D7, decided 2026-10-27). Takes with a pause, wake_pause among them, are prompted every 8 s (verification-design.md 5.1); the first sitting, 2026-11-25, prompted wake_pause every 6 s. The block with the gain control off (E13 (a), decided 2026-11-25; ledger L39 of 0.5.7) is the files whose ids end -gain-off, one unbroken stretch from the end of room A into room B. The microphone's automatic gain control is on as the body runs (amixer -c 3, read 2026-10-28), and a swept-sine response assumes a gain that holds still through the sweep, so the room responses are taken inside the block: two sweeps at each of the five talker positions, a-near, a-3m, a-5m, b-near and b-3m (verification-design.md 5.1, \"a 10 s sweep, twice, at each talker position\"). The sweep is sweep-100hz-8khz-10s.wav, written by tools/bank/sweep.py outside the repository, played on the phone at mouth height at one volume. The block also holds the same slots near and at 3 m as files recorded with the gain control on, so AF2 stage 2 can count what the control changes: v1s2-10 and v1s2-17 at 3 m, v1s1-19 and v1s2-33 at 3 m across the two sittings, v1s2-02 and v1s2-19, v1s2-03 and v1s2-20, v1s2-04 and v1s2-21 near. record.py sets the control from the plan's capture field, off for each file of the block and on for every other file, reads each write back and records no file whose control reads otherwise, and puts back the state it found when the sitting ends, however it ends (0.5.8-D2 (a), decided 2026-12-01); it writes each file's capture controls into its manifest's capture_level, so the manifests say which files ran with it off. v1s2-31 and v1s2-32 hold the name said three ways, flat, rising and quickly, near and at about 3 m where the maintainer already stands (0.5.8-D1 (a), from his note of 2026-11-28), and v1s2-33 adds 10 one-breath takes at about 3 m to the block (0.5.8-D1 (b)).",
+ "note": "Positions name the distances the design's table gives; record.py asks for the tape's metres at each new place and writes them into each manifest's distance_m, and a number written into a position here is used as it stands. Each sitting records its own room tone, so either one stands without the other. The second voice's class is left out until someone gives written consent (D7, decided 2026-10-27). Takes with a pause, wake_pause among them, are prompted every 8 s (verification-design.md 5.1); the first sitting, 2026-11-25, prompted wake_pause every 6 s. The block with the gain control off (E13 (a), decided 2026-11-25; ledger L39 of 0.5.7) is the files whose ids end -gain-off, one unbroken stretch from the end of room A into room B. The microphone's automatic gain control is on as the body runs (amixer -c 3, read 2026-10-28), and a swept-sine response assumes a gain that holds still through the sweep, so the room responses are taken inside the block: two sweeps at each of the five talker positions, a-near, a-3m, a-5m, b-near and b-3m (verification-design.md 5.1, \"a 10 s sweep, twice, at each talker position\"). The sweep is sweep-100hz-8khz-10s.wav, written by tools/bank/sweep.py outside the repository, played on the phone at mouth height at one volume. The block also holds the same slots near and at 3 m as files recorded with the gain control on, so AF2 stage 2 can count what the control changes: v1s2-10 and v1s2-17 at 3 m, v1s1-19 and v1s2-33 at 3 m across the two sittings, v1s2-02 and v1s2-19, v1s2-03 and v1s2-20, v1s2-04 and v1s2-21 near. record.py sets the control from the plan's capture field, off for each file of the block and on for every other file, reads each write back and records no file whose control reads otherwise, and puts back the state it found when the sitting ends, however it ends (0.5.8-D2 (a), decided 2026-12-01); it writes each file's capture controls into its manifest's capture_level, so the manifests say which files ran with it off. v1s2-31 and v1s2-32 hold the name said three ways, flat, rising and quickly, near and at about 3 m where the maintainer already stands (0.5.8-D1 (a), from his note of 2026-11-28), and v1s2-33 adds 10 one-breath takes at about 3 m to the block (0.5.8-D1 (b)). Each file holds up to three slots for retakes at its end, as many as keep it within 100 s (the maintainer, 2026-12-09: a second slip in one file had nowhere to go); the five wake files of ten takes at 8 s hold one, since two would make them 102 s.",
  "made_from": "research/references-2026-10-26/verification-design.md 5.1, the bank v1 table",
  "speaker": "s01",
  "device": "plughw:CARD=Device,DEV=0",
@@ -10,7 +10,7 @@
   "Auto Gain Control": "on"
  },
  "lead_s": 5,
- "retake_slots": 1,
+ "retake_slots": 3,
  "positions": {
   "a-near": {
    "room": "room-a",
@@ -652,7 +652,8 @@
     "wp10"
    ],
    "say": "a TV or radio on, with speech, at its usual level",
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 1
   },
   {
    "id": "v1s2-07-a-near-tv-one-breath",
@@ -739,7 +740,8 @@
     "wp14",
     "wp15"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 1
   },
   {
    "id": "v1s2-12-a-3m-away-one-breath",
@@ -774,7 +776,8 @@
     "wp19",
     "wp20"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 1
   },
   {
    "id": "v1s2-14-a-5m-one-breath",
@@ -989,7 +992,8 @@
     "wp12",
     "wp13"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 1
   },
   {
    "id": "v1s2-26-b-near-one-breath",
@@ -1042,7 +1046,8 @@
     "wp02",
     "wp03"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 1
   },
   {
    "id": "v1s2-30-b-3m-one-breath",

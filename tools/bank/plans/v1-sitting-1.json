@@ -703,7 +703,8 @@
     "ob17",
     "ob18",
     "ob19"
-   ]
+   ],
+   "retake_slots": 2
   },
   {
    "id": "v1s1-11-a-near-decoys-1",
@@ -719,7 +720,8 @@
     "de07",
     "de08",
     "de09"
-   ]
+   ],
+   "retake_slots": 3
   },
   {
    "id": "v1s1-12-a-near-decoys-2",
@@ -735,7 +737,8 @@
     "de16",
     "de17",
     "de18"
-   ]
+   ],
+   "retake_slots": 3
   },
   {
    "id": "v1s1-13-a-near-talk-read",
@@ -788,7 +791,8 @@
     "wp07",
     "wp08"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 3
   },
   {
    "id": "v1s1-18-a-3m-wake-2",
@@ -803,7 +807,8 @@
     "wp14",
     "wp15"
    ],
-   "every_s": 8
+   "every_s": 8,
+   "retake_slots": 3
   },
   {
    "id": "v1s1-19-a-3m-one-breath-1",
@@ -820,7 +825,8 @@
     "ob14",
     "ob17",
     "ob18"
-   ]
+   ],
+   "retake_slots": 3
   },
   {
    "id": "v1s1-20-a-3m-one-breath-2",
@@ -837,7 +843,8 @@
     "ob33",
     "ob32",
     "ob34"
-   ]
+   ],
+   "retake_slots": 3
   },
   {
    "id": "v1s1-21-a-3m-decoys",
@@ -853,7 +860,8 @@
     "de16",
     "de17",
     "de18"
-   ]
+   ],
+   "retake_slots": 3
   },
   {
    "id": "v1s1-22-a-3m-talk-read",

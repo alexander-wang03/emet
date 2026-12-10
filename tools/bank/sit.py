@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run a bank sitting from the laptop, with quiet tones in the laptop's earbuds.
 
-    python tools/bank/sit.py --test-tone [--say]
-    python tools/bank/sit.py tools/bank/plans/v1-sitting-1.json [--say [--say-ahead S]] [--again FILE_ID] [-- more record.py options]
+    python tools/bank/sit.py --test-tone [--say] [--say-spelling TEXT]
+    python tools/bank/sit.py --say-test [--say-spelling TEXT]
+    python tools/bank/sit.py tools/bank/plans/v1-sitting-1.json [--say [--say-ahead S] [--say-spelling TEXT]] [--again FILE_ID] [-- more record.py options]
 
 It starts the prompter, tools/bank/record.py, on the reference body over
 `ssh -t`, with this terminal passed straight through, so the screen and the
@@ -45,15 +46,32 @@ earbuds, so a sitting needs no look at the terminal (the maintainer,
 2026-12-09). It passes `--say-ahead S` to record.py, which gives each slot S
 more seconds before its NOW and writes each take's kind, delivery and text
 into the cue file. Before the prompter starts, sit.py reads the plan from
-the tree on the Pi, and Windows' own speech (System.Speech's
-SpeechSynthesizer, through PowerShell) renders every line the sitting may
-need to WAV files in a temporary folder, which are read back into memory
-and played through the same winsound call as the tones: at each take its
-words, the delivery said first ("Say it rising: hey emet, are you awake");
-at a file's start "Next file, press Enter when ready"; at a new place where
-to stand and to type the metres. A line never sounds over its NOW tone: one
-that would run past it is cut short, said on the terminal, and the screen
-still shows it whole; a tick that would fall inside a line is passed over.
+the tree on the Pi and renders every line the sitting may need, in
+Deepgram's Aura-2 voice kept in a cache on the laptop, or in Windows' own
+speech (System.Speech's SpeechSynthesizer, through PowerShell, to WAV files)
+without a key or network; each is played through the same winsound call as
+the tones: at each take its words, the delivery said first ("Say it rising:
+hey emet, are you awake"); at a file's start "Next file, press Enter when
+ready"; at a new place where to stand and to type the metres. A line never
+sounds over its NOW tone: one that would run past it is cut short, said on
+the terminal, and the screen still shows it whole; a tick that would fall
+inside a line is passed over.
+
+**The name.** The voice is sent "emet" as SAY_SPELLING ("Ehmet"), so it
+says EH-met as the maintainer does, and sitting 1's decoy "Emmett" as
+SAY_DECOY_SPELLING ("Emmuht"), so the decoy, EH-muht, never sounds like the
+name; the screen, the cue file and every manifest keep the words as
+written. `--say-test` plays "hey emet" in each spelling of SPELLINGS, then
+"Say only this: hey Emmett" in each of DECOY_SPELLINGS, numbered on through
+both, so each can be chosen by ear and given as `--say-spelling` and
+`--say-decoy-spelling`.
+
+**Keys.** `r` at the prompter marks the take said last, until the next
+take's NOW, and `p` the one before it. Each press reaches the laptop as a
+`mark` cue and is confirmed in the earbuds: "Marked.", "Marked the one
+before.", "No slot left. Marked for after this file.", "Already marked."
+or "Nothing to mark."; without --say, or with no room before the next NOW
+for the words, two short rising notes.
 
 **The tree first.** Before anything else it prints the commit of the tree
 the prompter runs from, read from the `source.json` the body runner writes
@@ -159,9 +177,79 @@ def warning(rate: int = TONE_RATE) -> bytes:
     return as_wav(one + bytes(2 * int(rate * WARNING_GAP_MS / 1000)) + one, rate)
 
 
-SOUNDS = {"count": tone(*TICK), "now": tone(*NOW), "warning": warning()}
+#: Two short notes, the second higher, which say a key press marked a take
+#: when no spoken line is ready for it or there is no room for one.
+MARK_NOTES = ((800.0, 50, 0.08), (1200.0, 50, 0.08))
+MARK_GAP_MS = 30
+
+
+def mark_tone(rate: int = TONE_RATE) -> bytes:
+    """Two short rising notes with a gap, unlike the tick, the NOW and the warning."""
+    low, high = (sine(*n, rate=rate) for n in MARK_NOTES)
+    return as_wav(low + bytes(2 * int(rate * MARK_GAP_MS / 1000)) + high, rate)
+
+
+SOUNDS = {"count": tone(*TICK), "now": tone(*NOW), "warning": warning(), "mark": mark_tone()}
 
 # ---------------------------------------------------------------- the spoken lines
+
+#: The name as the plans, the screen, the cue file and every manifest write it,
+#: a whole word in any case.
+NAME_RE = re.compile(r"\bemet\b", re.IGNORECASE)
+#: The spellings `--say-test` plays, each in TEST_PHRASE.
+SPELLINGS = ("eh-met", "Ehmet", "Emmet", "eh met", "Em-met")
+#: How the voice is given the name. Deepgram's aura-2-thalia-en says "emet"
+#: as EE-met, and the maintainer says EH-met (2026-12-09). Only the text the
+#: voice is sent changes; the screen, the cue file and the manifests keep
+#: "emet", as 0.5.7 respelled the fillers the reference voice read as
+#: letters only in what the voice is given. `--say-spelling` names another.
+#: "Ehmet" is provisional, chosen by measurement until the maintainer picks
+#: by ear with --say-test. In "hey Ehmet" the vowel before the /m/ has F1
+#: about 810 Hz and F2 about 2150 Hz, an EH, where "hey emet" gave about 335
+#: and 2900, an EE; the vowel after it is an EH as well, the wake lexicon's
+#: EH M EH T; and the phrase lasts 1.00 s against 0.96 s. "eh-met" and
+#: "eh met" began the name with an EY or an EE, and "Em-met" put 0.43 s of
+#: silence after "hey" (LPC formants of the renders, laptop, 2026-12-09).
+SAY_SPELLING = "Ehmet"
+#: Sitting 1's decoy "Emmett", a whole word in any case, the one decoy word
+#: the voice said with the name's vowels: "hey Emmett" measured EH M EH T,
+#: as "hey Ehmet" does. "Emma", "Emily", "a met", "the Met", "helmet",
+#: "hemmed in", "hey men", "hey mate" and "hey, met" each differ from the
+#: name in a vowel or a consonant (laptop, 2026-12-09).
+DECOY_RE = re.compile(r"\bemmett\b", re.IGNORECASE)
+#: The decoy's spellings `--say-test` plays, after the name's.
+DECOY_SPELLINGS = ("Emmuht", "Emmet", "Emmut", "Emmyt")
+#: How the voice is given the decoy "Emmett". "Emmuht" is provisional,
+#: chosen by measurement as SAY_SPELLING was, in the line a sitting speaks:
+#: in "Say only this: hey Emmuht" the first vowel is an EH and the second
+#: has F1 about 470 Hz and F2 about 1960, a reduced vowel, where the name's
+#: second vowel has about 730 and 2100, so the decoy is EH-muht and the
+#: name EH-met. In the same line "Emmet" opened the second vowel to F1 800
+#: to 1000, and "Emmut", "Emmyt" and "Emmett" itself kept it near the
+#: name's; "Emmitt", "Emmit", "Em-it" and "Em-mit" kept an EH in "hey X",
+#: "Emitt" began with an EE and "Emmott" put 0.4 s of silence after "hey"
+#: (LPC formants of the renders, laptop, 2026-12-09 and 10).
+#: `--say-decoy-spelling` names another.
+SAY_DECOY_SPELLING = "Emmuht"
+#: Both words in one pass, so neither spelling is read again as the other word.
+_RESPELT_RE = re.compile(f"{NAME_RE.pattern}|{DECOY_RE.pattern}", re.IGNORECASE)
+
+
+def for_voice(line: str, spelling: str = SAY_SPELLING, decoy: str = SAY_DECOY_SPELLING) -> str:
+    """The text a voice is sent for a line, each "emet" written as `spelling` and each "Emmett" as `decoy`."""
+    return _RESPELT_RE.sub(lambda m: spelling if NAME_RE.fullmatch(m.group(0)) else decoy, line)
+
+
+def mark_words(key: str, result: str) -> str:
+    """What the laptop says when a key press reaches a take (record.py's `mark` cue)."""
+    if result == "none":
+        return "Nothing to mark."
+    if result == "already":
+        return "Already marked."
+    if result == "full":
+        return "No slot left. Marked for after this file."
+    return "Marked the one before." if key == "p" else "Marked."
+
 
 #: Seconds each slot gains before its NOW with --say (record.py --say-ahead).
 #: The longest one-breath line of both plans in Deepgram's aura-2-thalia-en
@@ -275,6 +363,8 @@ def spoken(line: str) -> str | None:
         return f"Move to {_place_words(f.get('where', 'the next place'))}.{ask}"
     if verb == "retakes":
         return "Takes left over. Press Enter to say them now, or s to leave them."
+    if verb == "mark":
+        return mark_words(f.get("key", "r"), f.get("result", "marked"))
     return None
 
 
@@ -289,7 +379,7 @@ class _Lines(record.CueScreen):
 
 
 def plan_lines(plan: "record.Plan", ahead: float,
-               verbs: tuple[str, ...] = ("say", "file", "place", "retakes")) -> list[str]:
+               verbs: tuple[str, ...] = ("say", "file", "place", "retakes", "mark")) -> list[str]:
     """Every line a sitting of this plan may speak, each once, in the plan's order."""
     cues = _Lines()
     for f in record.say_ahead(plan, ahead).files:
@@ -299,6 +389,9 @@ def plan_lines(plan: "record.Plan", ahead: float,
         cues.retakes(f, 1)
         for k, t in enumerate(f.takes):
             cues.listen(f, k, record.Entry(t), 0, int(ahead * record.RATE))
+        for key in ("r", "p"):
+            for result in record.MARK_RESULTS:
+                cues.mark(f, 0, key, None, result, 0, None)
     out: list[str] = []
     for line in cues.lines:
         words = spoken(line) if cue_words(line)[0] in verbs else None
@@ -452,31 +545,40 @@ class Voices:
     sent_chars: int = 0
     sent_lines: int = 0
     problems: list[str] = field(default_factory=list)
+    #: How the voice was given the name, and the decoy "Emmett".
+    spelling: str = SAY_SPELLING
+    decoy_spelling: str = SAY_DECOY_SPELLING
 
     def summary(self) -> str:
         names = sorted(set(self.voice_of.values()))
-        return (f"{len(self.wavs)} line(s) ready in {', '.join(names) or 'no voice'}: {self.cached} from the cache, "
+        return (f"{len(self.wavs)} line(s) ready in {', '.join(names) or 'no voice'}, the name sent as "
+                f"{self.spelling!r} and the decoy Emmett as {self.decoy_spelling!r}: {self.cached} from the cache, "
                 f"{self.sent_lines} sent to Deepgram ({self.sent_chars} characters, about "
                 f"${self.sent_chars * DEEPGRAM_USD_PER_1000 / 1000:.4f})")
 
 
 def render(lines: list[str], *, key: str | None, fetch=deepgram_fetch, windows=windows_speech,
            cache: Path | None = None, voice: str = DEEPGRAM_VOICE, windows_voice: str = VOICE,
-           rate: int = SAY_RATE) -> Voices:
+           rate: int = SAY_RATE, spelling: str = SAY_SPELLING, decoy_spelling: str = SAY_DECOY_SPELLING) -> Voices:
     """Each line in Deepgram's voice, from the cache when it is there, else
     rendered once and kept there; with no key, or after Deepgram fails,
-    the rest in Windows' voice. Nothing is played."""
-    out = Voices()
+    the rest in Windows' voice. Nothing is played. Each voice is sent the
+    line with the name in `spelling` and the decoy "Emmett" in
+    `decoy_spelling` (for_voice), and the cache is keyed by that text; the
+    result is keyed by the line as given, which the screen shows."""
+    out = Voices(spelling=spelling, decoy_spelling=decoy_spelling)
     cache = cache if cache is not None else cache_dir()
     deepgram = f"Deepgram {voice}"
     local = f"Windows {windows_voice}"
+    sent = {line: for_voice(line, spelling, decoy_spelling) for line in lines}
     if key is None:
         out.problems.append(f"no Deepgram key ({DEEPGRAM_KEY_ENV} in the environment or {keys_file()}); "
                             "Windows' voice speaks")
     todo: list[str] = []
     for line in lines:
         hit = None
-        for name, label in ((cache_name(voice, line), deepgram), (cache_name(windows_voice, line), local)):
+        text = sent[line]
+        for name, label in ((cache_name(voice, text), deepgram), (cache_name(windows_voice, text), local)):
             if key is not None and label == local:
                 continue  # with a key, a line Windows spoke before is sent to Deepgram
             try:
@@ -495,26 +597,29 @@ def render(lines: list[str], *, key: str | None, fetch=deepgram_fetch, windows=w
             rest.append(line)
             continue
         try:
-            wav = fetch(line, key)
+            wav = fetch(sent[line], key)
             out.sent_lines += 1
-            out.sent_chars += len(line)
+            out.sent_chars += len(sent[line])
         except Exception as exc:  # noqa: BLE001  urllib raises URLError, HTTPError, TimeoutError, OSError
             out.problems.append(f"Deepgram failed ({type(exc).__name__}: {str(exc)[:120]}); Windows' voice "
                                 "speaks the lines not yet rendered")
             rest.append(line)
             continue
         out.wavs[line], out.voice_of[line] = wav, deepgram
-        _keep(cache, cache_name(voice, line), wav)
+        _keep(cache, cache_name(voice, sent[line]), wav)
     if rest:
+        texts = list(dict.fromkeys(sent[line] for line in rest))
         try:
-            got = windows(rest, voice=windows_voice, rate=rate)
+            got = windows(texts, voice=windows_voice, rate=rate)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             out.problems.append(f"Windows' speech failed too ({exc}); those lines are shown only")
             got = {}
-        for line, wav in got.items():
-            out.wavs[line], out.voice_of[line] = wav, local
-            _keep(cache, cache_name(windows_voice, line), wav)
-    for line in lines:
+        for text, wav in got.items():
+            _keep(cache, cache_name(windows_voice, text), wav)
+        for line in rest:
+            if sent[line] in got:
+                out.wavs[line], out.voice_of[line] = got[sent[line]], local
+    for line in dict.fromkeys(lines):
         if line in out.wavs:
             try:
                 out.wavs[line] = shape(out.wavs[line])
@@ -567,7 +672,12 @@ class Cues:
     With `voices`, the rendered lines by their words, a `say`, `file`,
     `place` or `retakes` cue speaks its line. A `say` line ends GUARD_S
     before its NOW, cut short when it would run on, and a tick due while
-    a line still played is passed over."""
+    a line still played is passed over.
+
+    A `mark` cue, a key press at the prompter, is confirmed by its spoken
+    line ("Marked.") or, with no line or too little room for it, by the
+    mark tone; it ends GUARD_S before the next NOW, and with no room even
+    for the tone it is said on the terminal only."""
 
     def __init__(self, start_tail: Callable[[], object], play: Callable[[bytes], None], err,
                  wall: Callable[[], float] = time.time, voices: dict[str, bytes] | None = None) -> None:
@@ -575,6 +685,7 @@ class Cues:
         self.voices = voices
         self.played = self.failed = self.late = self.restarts = self.warned = 0
         self.spoke = self.cut = self.unspoken = self.under_line = 0
+        self.confirmed = self.unconfirmed = 0
         #: The laptop's clock when the last line ended.
         self.quiet_until = float("-inf")
         self.fastest: float | None = None
@@ -604,7 +715,8 @@ class Cues:
     def cue(self, line: str) -> None:
         verb, plain, named = cue_words(line)
         timed = verb in ("count", "now")
-        if not timed and not (self.voices is not None and verb in ("say", "file", "place", "retakes")):
+        if not timed and verb != "mark" and not (self.voices is not None and
+                                                 verb in ("say", "file", "place", "retakes")):
             return
         due = _float(named.get("due"))
         if due is not None:
@@ -618,10 +730,29 @@ class Cues:
             if timed and not quickest and offset > self.fastest + LATE_S:
                 self.late += 1
                 return
-        if not timed:
+        if verb == "mark":
+            self.confirm(plain, named, line)
+        elif not timed:
             self.speak(verb, plain, named, line)
         elif self._sound(SOUNDS[verb]):
             self.played += 1
+
+    def confirm(self, plain: list[str], named: dict[str, str], line: str) -> None:
+        """Confirm a key press with its words, else the mark tone, ending before the next NOW."""
+        words = spoken(line) or ""
+        wav = (self.voices or {}).get(words)
+        until = _float(named.get("until"))
+        room = None if until is None or self.fastest is None else until + self.fastest - self.wall() - GUARD_S
+        sound = wav if wav is not None and (room is None or wav_seconds(wav) <= room) else SOUNDS["mark"]
+        where = f"{plain[0]} prompt {plain[1]}" if len(plain) >= 2 else "a key"
+        if room is not None and wav_seconds(sound) > room:
+            self.unconfirmed += 1
+            print(f"sit: {where}: {named.get('key', 'a key')} ({words.rstrip('.')}) came {max(room, 0):.1f} s "
+                  "before the next NOW, too close to confirm it aloud; the screen shows it", file=self.err, flush=True)
+            return
+        if self._sound(sound):
+            self.confirmed += 1
+        self.quiet_until = self.wall()
 
     def speak(self, verb: str, plain: list[str], named: dict[str, str], line: str) -> None:
         words = spoken(line)
@@ -672,8 +803,10 @@ class Cues:
         said = ("" if self.voices is None else
                 f", {self.spoke} line(s) spoken, {self.cut} cut short at their NOW, {self.unspoken} shown only, "
                 f"{self.under_line} tick(s) passed over under a line")
+        marks = ("" if not (self.confirmed or self.unconfirmed) else
+                 f", {self.confirmed} key press(es) confirmed in the earbuds, {self.unconfirmed} too close to a NOW")
         return (f"{self.played} cue(s) sounded, {self.late} dropped as late, {self.failed} tone(s) failed, "
-                f"the cue connection started again {self.restarts} time(s){said}")
+                f"the cue connection started again {self.restarts} time(s){said}{marks}")
 
 
 def _float(text: str | None) -> float | None:
@@ -685,6 +818,65 @@ def _float(text: str | None) -> float | None:
 
 #: The line --test-tone --say speaks after the tones, to set the volume by.
 SAMPLE_LINE = "Say it rising: hey emet, are you awake"
+#: The phrase --say-test says in each spelling of the name.
+TEST_PHRASE = "hey emet"
+#: Sitting 1's decoy nearest the name, said last by --say-test as a sitting
+#: says it, so a spelling that sounds the same can be heard as such.
+TEST_DECOY = "hey Emmett"
+#: Both of sitting 1's decoys that hold "Emmett", which --say-test says in
+#: each decoy spelling: the voice's vowel moved with the words around it
+#: ("Emmuht" measured a reduced vowel in the first and an OO in the second).
+TEST_DECOYS = (TEST_DECOY, "hey Emmett, how was school")
+NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+
+
+def say_test(spellings: list[str], decoys: list[str], render_with: Callable[[list[str], str, str], Voices],
+             play: Callable[[bytes], None], sleep: Callable[[float], None] = time.sleep, out=None) -> int:
+    """Each spelling of the name in TEST_PHRASE, then each spelling of the
+    decoy in TEST_DECOY as a sitting says it, numbered on through both, each
+    number said first; nothing is recorded. 1 when a line has no voice."""
+    out = out or sys.stdout
+    numbers = [f"Number {NUMBERS[i]}." for i in range(len(spellings) + len(decoys))]
+    decoy_lines = [take_words("decoy", t) for t in TEST_DECOYS]
+    plain = render_with(numbers, SAY_SPELLING, SAY_DECOY_SPELLING)
+    said = [([TEST_PHRASE], render_with([TEST_PHRASE], s, SAY_DECOY_SPELLING)) for s in spellings]
+    said += [(decoy_lines, render_with(decoy_lines, SAY_SPELLING, d)) for d in decoys]
+    print(EARBUDS, file=out)
+    for v in [plain] + [got for _lines, got in said]:
+        for p in v.problems:
+            print(f"sit: {p}", file=out)
+    missing = 0
+    for i, (lines, got) in enumerate(said):
+        if i < len(spellings):
+            s, option, default = spellings[i], "--say-spelling", SAY_SPELLING
+            words = [for_voice(ln, s) for ln in lines]
+        else:
+            if i == len(spellings):
+                print("  then sitting 1's decoys with 'Emmett', as a sitting says them:", file=out)
+            s, option, default = decoys[i - len(spellings)], "--say-decoy-spelling", SAY_DECOY_SPELLING
+            words = [for_voice(ln, decoy=s) for ln in lines]
+        mark = "   (the default)" if s == default else ""
+        print(f"  {i + 1}  {' / '.join(map(repr, words))}   {option} {shlex.quote(s)}{mark}", file=out, flush=True)
+        missing += _play_lines(play, sleep, [plain.wavs.get(numbers[i])] + [got.wavs.get(ln) for ln in lines], out)
+    sent = sum(v.sent_chars for v in [plain] + [got for _lines, got in said])
+    voices = sorted({name for v in [plain] + [got for _l, got in said] for name in v.voice_of.values()})
+    print(f"sit: in {', '.join(voices) or 'no voice'}; {sent} characters sent to Deepgram, about "
+          f"${sent * DEEPGRAM_USD_PER_1000 / 1000:.4f}. Choose with --say-spelling and --say-decoy-spelling, "
+          "as above.", file=out)
+    return 1 if missing else 0
+
+
+def _play_lines(play, sleep, wavs: list[bytes | None], out) -> int:
+    """The number, a short gap, each line with a gap after it, the last one longer; the lines missing, counted."""
+    missing = 0
+    for k, wav in enumerate(wavs):
+        if wav is None:
+            missing += 1
+            print("     (no voice for this line)", file=out)
+            continue
+        play(wav)
+        sleep(0.4 if k == 0 else 1.5 if k == len(wavs) - 1 else 0.8)
+    return missing
 
 
 def test_tone(play: Callable[[bytes], None], sleep: Callable[[float], None] = time.sleep,
@@ -752,7 +944,8 @@ def sit(plan: str, extra: list[str], *, host: str = HOST, tree: str = REMOTE_TRE
         ssh: str = "ssh", popen=subprocess.Popen, run=subprocess.run,
         play: Callable[[bytes], None] | None = None, now: Callable[[], datetime.datetime] = datetime.datetime.now,
         wall: Callable[[], float] = time.time, out=None, err=None, say: float | None = None,
-        voices_for: Callable[[list[str]], Voices] | None = None) -> int:
+        voices_for: Callable[[list[str]], Voices] | None = None, spelling: str = SAY_SPELLING,
+        decoy_spelling: str = SAY_DECOY_SPELLING) -> int:
     out = out or sys.stdout
     err = err or sys.stderr
     if "--dry-run" in extra:
@@ -767,7 +960,8 @@ def sit(plan: str, extra: list[str], *, host: str = HOST, tree: str = REMOTE_TRE
     voices = None
     if say is not None:
         voices = ready_voices(plan, say, host=host, tree=tree, ssh=ssh, run=run, out=out, err=err,
-                              voices_for=voices_for or (lambda lines: render(lines, key=deepgram_key())))
+                              voices_for=voices_for or (lambda lines: render(
+                                  lines, key=deepgram_key(), spelling=spelling, decoy_spelling=decoy_spelling)))
         if voices is None:
             return 2
         extra = ["--say-ahead", f"{say:g}"] + list(extra)
@@ -856,21 +1050,41 @@ def main(argv: list[str] | None = None) -> int:
                     "terminal need not be read; Deepgram's voice, else Windows'")
     ap.add_argument("--say-ahead", type=float, default=SAY_AHEAD_S, metavar="S",
                     help=f"with --say: seconds each slot gains before its NOW (default {SAY_AHEAD_S})")
+    ap.add_argument("--say-spelling", default=SAY_SPELLING, metavar="TEXT",
+                    help=f"how the voice is given the name; the screen and the manifests keep 'emet' "
+                         f"(default {SAY_SPELLING!r})")
+    ap.add_argument("--say-decoy-spelling", default=SAY_DECOY_SPELLING, metavar="TEXT",
+                    help=f"how the voice is given sitting 1's decoy 'Emmett'; the screen and the manifests keep "
+                         f"'Emmett' (default {SAY_DECOY_SPELLING!r})")
+    ap.add_argument("--say-test", action="store_true",
+                    help=f"play 'hey emet' in each spelling of {', '.join(SPELLINGS)}, then the decoy "
+                         f"'{TEST_DECOY}' in each of {', '.join(DECOY_SPELLINGS)}, numbered, each number said "
+                         "first; a --say-spelling or --say-decoy-spelling not in its list is played last in it")
     args, extra = ap.parse_known_args(argv)
     extra = [a for a in extra if a != "--"]
+    spelling, decoy = args.say_spelling.strip(), args.say_decoy_spelling.strip()
+    for option, text in (("--say-spelling", spelling), ("--say-decoy-spelling", decoy)):
+        if not re.search(r"[A-Za-z]", text) or len(text) > 24 or not text.isprintable():
+            ap.error(f"{option} {text!r}: give the word in up to 24 printable characters, with a letter")
+    if args.say_test:
+        spellings = list(SPELLINGS) + ([spelling] if spelling not in SPELLINGS else [])
+        decoys = list(DECOY_SPELLINGS) + ([decoy] if decoy not in DECOY_SPELLINGS else [])
+        key = deepgram_key()
+        return say_test(spellings, decoys, lambda lines, s, d: render(lines, key=key, spelling=s, decoy_spelling=d),
+                        winsound_player())
     if args.test_tone:
         line = None
         if args.say:
-            got = render([SAMPLE_LINE], key=deepgram_key())
+            got = render([SAMPLE_LINE], key=deepgram_key(), spelling=spelling)
             print(f"sit: {got.summary()}")
             line = got.wavs.get(SAMPLE_LINE)
         test_tone(winsound_player(), line=line)
         return 0
     if not args.plan:
-        ap.error("name a plan, or --test-tone")
+        ap.error("name a plan, or --test-tone, or --say-test")
     if args.again:
         extra = ["--again", args.again] + extra
-    said = {"say": args.say_ahead} if args.say else {}
+    said = {"say": args.say_ahead, "spelling": spelling, "decoy_spelling": decoy} if args.say else {}
     return sit(args.plan, extra, host=args.host, tree=args.tree, bank=args.bank, ssh=args.ssh, **said)
 
 

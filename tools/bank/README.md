@@ -44,6 +44,7 @@ is never used.
 ```sh
 # On the laptop, from emet/, with earbuds or headphones in: the tones once, to set the volume, then the sitting.
 python tools/bank/sit.py --test-tone --say
+python tools/bank/sit.py --say-test   # the name in five spellings, then the decoy 'Emmett' in four, numbered; choose with --say-spelling and --say-decoy-spelling
 python tools/bank/sit.py tools/bank/plans/v1-sitting-2.json --say --tree '~/emet-ci/sitting/emet'   # the tree run.py --sitting-prepare bank printed
 python tools/bank/sit.py tools/bank/plans/v1-sitting-1.json   # tones only, the slots as the plan gives them
 # On the laptop, in a tools venv made from requirements.txt:
@@ -67,8 +68,16 @@ tones. With `--say` the laptop also speaks each line in the earbuds, the
 take's words with any delivery first ("Say it rising: ..."), the next file
 and where to stand, so the terminal need not be read: it passes
 `--say-ahead 5` to `record.py`, whose cue file then carries each take's
-kind, delivery and text, and each slot gains 5 s before its NOW, about 16
-and 20 minutes more audio for sittings 1 and 2. Every line is rendered
+kind, delivery and text, and each slot gains 5 s before its NOW, 17 min
+35 s and 23 min 5 s more audio for sittings 1 and 2 (21 min 6 s and 27
+min 42 s at `--say-ahead 6`). The voice is sent the name as `Ehmet`, so
+it says EH-met where it said EE-met, and sitting 1's decoy "Emmett" as
+`Emmuht`, which it said with the name's vowels; the screen, the cue file
+and the manifests keep the words as written. `--say-test` plays "hey
+emet" in each candidate spelling, then both decoys that hold "Emmett" in
+each decoy spelling, numbered on through both with each number said
+first, and `--say-spelling TEXT` and `--say-decoy-spelling TEXT` give the
+voice the ones chosen by ear. Every line is rendered
 before the prompter starts, in Deepgram's `aura-2-thalia-en` with the key
 from `keys.env` and kept in `~/.cache/emet/sit-voice/` so a second sitting
 sends nothing, or in Windows' own voice without a key or network; a line
@@ -87,17 +96,20 @@ it as "next:". A take said in one breath gets 6 s; a take with a pause,
 wake_pause among them, 8 s. `--check` prints the plan as a sheet with each
 take numbered through the sitting, and each screen shows its take's number.
 A plan is a sitting: `plans/v1-sitting-1.json` (room A, near and about 3 m;
-31 minutes of audio) and `plans/v1-sitting-2.json` (numbers, short answers,
+32 min 38 s of audio) and `plans/v1-sitting-2.json` (numbers, short answers,
 pauses and long turns; the name said flat, rising and quickly, near and at
 about 3 m; a TV, facing away, about 5 m; room B; a block with the gain
 control off that holds the room responses and 10 one-breath takes at about
-3 m; 37 min 40 s of audio, about 70 to 75 minutes at the robot, about 55 to
-the end of room A at v1s2-21),
+3 m; 41 min of audio, 30 min 42 s of it in room A, up to v1s2-21),
 and `plans/trial-30s.json`, which tried the prompter on one file first, 38 s
 since its wake_pause take has 8 s. Before each file it says where to stand:
 Enter starts it, `s` skips it, `q` ends the sitting. While a file records,
-`r` asks the take on screen again at the end of the file and `p` the one
-before. Ctrl-C stops the prompts, and the recording runs to its fixed
+`r` marks the take said last, until the next take's NOW, to be said again
+at the end of the file, and `p` the one before it. A file keeps up to
+three slots for these, as many as fit in its 100 s, and a take marked with
+none left is said in a file of its own straight after. `sit.py` confirms
+each press in the earbuds ("Marked.", "Marked the one before.", "No slot
+left. Marked for after this file."), or with two short rising notes. Ctrl-C stops the prompts, and the recording runs to its fixed
 length. Running a plan again resumes it: a file already recorded is never
 recorded again; `--again FILE_ID` records it once more as `FILE_ID-2` (then
 `-3`), and once that file closes it excludes the takes of the one it

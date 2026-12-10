@@ -668,3 +668,206 @@ def test_the_test_tone_speaks_a_line_first_when_given_one():
     line = speech(0.5)
     sit.test_tone(played.append, sleep=slept.append, out=io.StringIO(), line=line)
     assert played == [line] + [sit.SOUNDS["count"]] * 3 + [sit.SOUNDS["now"]]
+
+
+# ------------------------------------------------------------------ the name as the voice is given it (2026-12-09)
+
+def test_only_the_name_and_the_decoy_emmett_are_respelled_and_only_in_what_the_voice_is_sent():
+    assert sit.for_voice("Say it rising: hey emet, are you awake", "Ehmet") == "Say it rising: hey Ehmet, are you awake"
+    assert sit.for_voice("Emet ... EMET, emet's", "eh-met") == "eh-met ... eh-met, eh-met's"
+    assert sit.for_voice("Say only this: hey Emmett, how was school", "Ehmet", "Emmut") == \
+        "Say only this: hey Emmut, how was school"
+    assert sit.for_voice("emet and EMMETT", "Emmett", "Ehmet") == "Emmett and Ehmet"  # one pass, never read twice
+    kept = "hey Emmetts, the cemetery is emetic, a helmet, the Met, hey Emma, hey Emily"
+    assert sit.for_voice(kept, "Ehmet", "Emmut") == kept
+    q = record.cue_fields
+    for text in ("hey emet, hi", "hey Emmett"):
+        line = "say f 1 0 due=1.0 until=6.0 " + q({"kind": "decoy", "delivery": "", "text": text})
+        assert text in sit.spoken(line)  # what the screen and the terminal show
+
+
+def test_the_voice_is_sent_the_spelling_and_its_cache_is_keyed_by_it(tmp_path):
+    fetch, said = Fetch(), []
+    first = sit.render(["hey emet, hi", "Next file, press Enter when ready."], key="k", fetch=fetch,
+                       windows=windows_stand_in(said), cache=tmp_path, spelling="Ehmet")
+    assert fetch.sent == ["hey Ehmet, hi", "Next file, press Enter when ready."]
+    assert set(first.wavs) == {"hey emet, hi", "Next file, press Enter when ready."}
+    assert (tmp_path / sit.cache_name(sit.DEEPGRAM_VOICE, "hey Ehmet, hi")).exists()
+    assert "the name sent as 'Ehmet'" in first.summary() and first.sent_chars == len("hey Ehmet, hi") + 34
+    other = sit.render(["hey emet, hi", "Next file, press Enter when ready."], key="k", fetch=fetch,
+                       windows=windows_stand_in(said), cache=tmp_path, spelling="Emmet")
+    assert fetch.sent[2:] == ["hey Emmet, hi"] and other.cached == 1  # a line without the name is kept
+    again = sit.render(["hey emet, hi"], key="k", fetch=fetch, windows=windows_stand_in(said), cache=tmp_path,
+                       spelling="Ehmet")
+    assert len(fetch.sent) == 3 and again.cached == 1
+
+
+def test_the_voice_is_sent_the_decoys_spelling_and_its_cache_is_keyed_by_it(tmp_path):
+    fetch, said = Fetch(), []
+    line = "Say only this: hey Emmett"
+    other = next(d for d in sit.DECOY_SPELLINGS if d != sit.SAY_DECOY_SPELLING)
+    got = sit.render([line], key="k", fetch=fetch, windows=windows_stand_in(said), cache=tmp_path,
+                     decoy_spelling=other)
+    assert fetch.sent == [f"Say only this: hey {other}"] and set(got.wavs) == {line}
+    assert f"the decoy Emmett as {other!r}" in got.summary()
+    sit.render([line], key="k", fetch=fetch, windows=windows_stand_in(said), cache=tmp_path)
+    assert fetch.sent[1:] == [f"Say only this: hey {sit.SAY_DECOY_SPELLING}"]
+    none = sit.render([line], key=None, fetch=fetch, windows=windows_stand_in(said), cache=tmp_path / "w",
+                      decoy_spelling="Emmyt")
+    assert said == ["Say only this: hey Emmyt"] and set(none.wavs) == {line}
+
+
+def test_windows_is_sent_the_spelling_too(tmp_path):
+    said = []
+    got = sit.render(["hey emet, hi", "hey emet, hi"], key=None, fetch=Fetch(), windows=windows_stand_in(said),
+                     cache=tmp_path, spelling="Ehmet")
+    assert said == ["hey Ehmet, hi"] and set(got.wavs) == {"hey emet, hi"}
+    assert (tmp_path / sit.cache_name(sit.VOICE, "hey Ehmet, hi")).exists()
+
+
+def test_the_defaults_are_ones_the_test_plays_and_the_decoy_respelled_is_sitting_1s_only():
+    assert sit.SAY_SPELLING in sit.SPELLINGS and sit.SAY_DECOY_SPELLING in sit.DECOY_SPELLINGS
+    assert len(set(sit.SPELLINGS)) + len(set(sit.DECOY_SPELLINGS)) + 2 <= len(sit.NUMBERS)
+    assert sit.SAY_DECOY_SPELLING != sit.SAY_SPELLING and not sit.NAME_RE.search(sit.SAY_DECOY_SPELLING)
+    texts = [(t.kind, t.text) for path in sorted(PLANS.glob("*.json"))
+             for f in record.load_plan(path).files for t in f.takes]
+    hits = {m.group(0) for _kind, text in texts for m in sit.DECOY_RE.finditer(text)}
+    assert hits == {"Emmett"} and {kind for kind, text in texts if sit.DECOY_RE.search(text)} == {"decoy"}
+    assert set(sit.TEST_DECOYS) == {text for kind, text in texts if kind == "decoy" and sit.DECOY_RE.search(text)}
+    assert sit.TEST_DECOY in sit.TEST_DECOYS
+    assert not sit.NAME_RE.search(sit.TEST_DECOY) and sit.NAME_RE.fullmatch(sit.TEST_PHRASE.split()[-1])
+
+
+def stand_in_render(asked):
+    def render_with(lines, spelling, decoy):
+        asked.append((list(lines), spelling, decoy))
+        return sit.Voices(wavs={ln: (sit.for_voice(ln, spelling, decoy) + "|").encode() for ln in lines},
+                          voice_of={ln: "stand-in" for ln in lines}, sent_chars=len(lines), spelling=spelling,
+                          decoy_spelling=decoy)
+    return render_with
+
+
+def test_say_test_plays_each_spelling_then_each_decoy_numbered_on_through_both():
+    played, slept, out = [], [], io.StringIO()
+    code = sit.say_test(["Ehmet", "Emmet"], ["Emmut", "Emmyt"], stand_in_render([]), played.append,
+                        sleep=slept.append, out=out)
+    assert code == 0
+    assert played == [b"Number one.|", b"hey Ehmet|", b"Number two.|", b"hey Emmet|",
+                      b"Number three.|", b"Say only this: hey Emmut|", b"Say only this: hey Emmut, how was school|",
+                      b"Number four.|", b"Say only this: hey Emmyt|", b"Say only this: hey Emmyt, how was school|"]
+    assert slept == [0.4, 1.5] * 2 + [0.4, 0.8, 1.5] * 2
+    text = out.getvalue()
+    assert "1  'hey Ehmet'   --say-spelling Ehmet   (the default)" in text and "2  'hey Emmet'   --say-spelling Emmet" in text
+    assert "then sitting 1's decoys with 'Emmett', as a sitting says them:" in text
+    assert ("3  'Say only this: hey Emmut' / 'Say only this: hey Emmut, how was school'   --say-decoy-spelling "
+            "Emmut\n") in text
+    assert ("4  'Say only this: hey Emmyt' / 'Say only this: hey Emmyt, how was school'   --say-decoy-spelling "
+            "Emmyt") in text and sit.EARBUDS in text
+    marked = sit.say_test([], [sit.SAY_DECOY_SPELLING], stand_in_render([]), [].append, sleep=lambda s: None,
+                          out=io.StringIO())
+    assert marked == 0
+
+
+def test_say_test_says_which_line_has_no_voice():
+    played, out = [], io.StringIO()
+    code = sit.say_test(["Ehmet"], ["Emmut"], lambda lines, s, d: sit.Voices(), played.append, sleep=lambda s: None,
+                        out=out)
+    assert code == 1 and played == [] and out.getvalue().count("(no voice for this line)") == 5
+
+
+def test_main_runs_the_say_test_and_passes_both_spellings_on(monkeypatch):
+    monkeypatch.setattr(sit, "winsound_player", lambda: [].append)
+    monkeypatch.setattr(sit, "deepgram_key", lambda: None)
+    seen = {}
+    monkeypatch.setattr(sit, "say_test",
+                        lambda spellings, decoys, render_with, play: seen.update(spellings=spellings, decoys=decoys) or 0)
+    assert sit.main(["--say-test"]) == 0
+    assert seen == {"spellings": list(sit.SPELLINGS), "decoys": list(sit.DECOY_SPELLINGS)}
+    assert sit.main(["--say-test", "--say-spelling", "Eh-mett", "--say-decoy-spelling", "Emm-it"]) == 0
+    assert seen["spellings"][-1] == "Eh-mett" and seen["decoys"] == list(sit.DECOY_SPELLINGS) + ["Emm-it"]
+    assert sit.main(["--say-test", "--say-spelling", "Emmet", "--say-decoy-spelling", "Emmyt"]) == 0
+    assert seen == {"spellings": list(sit.SPELLINGS), "decoys": list(sit.DECOY_SPELLINGS)}
+    monkeypatch.setattr(sit, "sit", lambda plan, extra, **kw: seen.update(kw=kw) or 0)
+    assert sit.main(["plans/x.json", "--say", "--say-spelling", "Eh-mett", "--say-decoy-spelling", "Emmyt"]) == 0
+    assert (seen["kw"]["spelling"], seen["kw"]["decoy_spelling"]) == ("Eh-mett", "Emmyt")
+    assert sit.main(["plans/x.json", "--say"]) == 0
+    assert (seen["kw"]["spelling"], seen["kw"]["decoy_spelling"]) == (sit.SAY_SPELLING, sit.SAY_DECOY_SPELLING)
+    for option in ("--say-spelling", "--say-decoy-spelling"):
+        for bad in ("", "  ", "123", "x" * 25):
+            with pytest.raises(SystemExit):
+                sit.main(["plans/x.json", "--say", option, bad])
+
+
+def test_a_sitting_renders_its_lines_in_the_spellings_given(monkeypatch):
+    got = {}
+    monkeypatch.setattr(sit, "deepgram_key", lambda: None)
+    monkeypatch.setattr(sit, "render", lambda lines, key, spelling, decoy_spelling:
+                        got.update(spelling=spelling, decoy=decoy_spelling) or sit.Voices())
+    ssh = SayingSsh(tails=[((), False)], done=lambda: True,
+                    plan_text=(PLANS / "trial-30s.json").read_text(encoding="utf-8"))
+    sitting(ssh, [], extra=[], say=5.0, spelling="Emmet", decoy_spelling="Emmyt")
+    assert got == {"spelling": "Emmet", "decoy": "Emmyt"}
+
+
+# ------------------------------------------------------------------ a key press heard in the earbuds (2026-12-09)
+
+def mark_line(due, until=None, key="r", result="marked", take="f-1/02"):
+    tail = "" if until is None else f" until={until:.3f}"
+    return (f"mark f-1 3 0 due={due:.3f}{tail} "
+            + record.cue_fields({"key": key, "take": take, "result": result}) + "\n")
+
+
+def test_each_press_has_its_words_and_every_one_is_rendered_before_the_sitting():
+    assert [sit.mark_words("r", r) for r in record.MARK_RESULTS] == [
+        "Marked.", "No slot left. Marked for after this file.", "Already marked.", "Nothing to mark."]
+    assert sit.mark_words("p", "marked") == "Marked the one before."
+    assert sit.spoken(mark_line(1.0, key="p")) == "Marked the one before."
+    for path in sorted(PLANS.glob("v1-sitting-*.json")):
+        lines = set(sit.plan_lines(record.load_plan(path), 5))
+        assert {sit.mark_words(k, r) for k in "rp" for r in record.MARK_RESULTS} <= lines
+
+
+def test_the_mark_tone_is_two_rising_notes_unlike_the_others():
+    rate, x = frames(sit.SOUNDS["mark"])
+    note, gap = rate * 50 // 1000, rate * 30 // 1000
+    assert len(x) == 2 * note + gap and max(map(abs, x[note:note + gap])) == 0
+    assert crossings(x[note + gap:]) > crossings(x[:note])  # the second note is higher
+    assert max(map(abs, x)) <= 0.08 * 32767 + 1
+    assert sit.SOUNDS["mark"] not in (sit.SOUNDS["count"], sit.SOUNDS["now"], sit.SOUNDS["warning"])
+
+
+def test_a_press_is_confirmed_by_its_words_before_the_next_now_and_a_tick_under_them_passes():
+    clock = Clock(100.0)
+    marked = sit.shape(speech(0.7))
+    lines = [mark_line(100.0, until=105.0), "count 3 f-1 4 0 due=100.300\n", "now f-1 4 0 due=105.000\n"]
+    state, played, err = speaking(lines, {"Marked.": marked}, clock)
+    wait_for(lambda: state.played + state.under_line >= 2)
+    state.stop()
+    assert played == [marked, sit.SOUNDS["now"]] and state.confirmed == 1 and state.under_line == 1
+    assert "1 key press(es) confirmed in the earbuds" in state.summary() and err.getvalue() == ""
+
+
+def test_a_press_with_too_little_room_for_its_words_sounds_the_tone_and_with_none_is_shown_only():
+    clock = Clock(104.0)  # pressed 1 s before the next NOW: room for the tone and too little for the words
+    long = sit.shape(speech(2.0))
+    lines = [mark_line(104.0, until=105.0, result="full"), mark_line(104.9, until=105.0, result="full")]
+    state, played, err = speaking(lines, {"No slot left. Marked for after this file.": long}, clock)
+    wait_for(lambda: state.confirmed + state.unconfirmed >= 2)
+    state.stop()
+    assert played == [sit.SOUNDS["mark"]] and state.confirmed == 1 and state.unconfirmed == 1
+    assert "too close to confirm it aloud" in err.getvalue()
+
+
+def test_without_voices_a_press_sounds_the_mark_tone_and_with_no_next_now_its_words_play_whole():
+    clock = Clock(100.0)
+    state, played, _err = speaking([mark_line(100.0, until=101.0)], None, clock)
+    wait_for(lambda: state.confirmed >= 1)
+    state.stop()
+    assert played == [sit.SOUNDS["mark"]]
+    clock = Clock(100.0)
+    words = sit.shape(speech(3.0))
+    state, played, _err = speaking([mark_line(100.0, result="full")],
+                                   {"No slot left. Marked for after this file.": words}, clock)
+    wait_for(lambda: state.confirmed >= 1)
+    state.stop()
+    assert played == [words]

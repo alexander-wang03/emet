@@ -223,7 +223,8 @@ def test_sitting_2_says_the_name_three_ways_near_and_at_3m_where_he_stands():
     assert ids[ids.index(near.id) - 1] == "v1s2-05-a-near-long" and ids[ids.index(far.id) - 1] == "v1s2-10-a-3m-numbers-short-1"
     for f in (near, far):
         before = plan.files[ids.index(f.id) - 1]
-        assert f.at == before.at and f.seconds == 84 and len(f.takes) == 12
+        # 84 s with one slot kept for a retake, 96 s with three (2026-12-09).
+        assert f.at == before.at and f.seconds == 96 and f.retake_slots == 3 and len(f.takes) == 12
         assert {t.kind for t in f.takes} == {"one_breath"}
         said = [(t.text.split("] ", 1)[0].lstrip("["), t.question, t.first_sound) for t in f.takes]
         assert sorted((s, q) for s, q, _ in said) == sorted((s, q) for s in STYLES for q in {q for _, q, _ in said})
@@ -262,10 +263,23 @@ def test_both_sittings_name_the_microphone_by_its_alsa_id():
 SITTING_1_RECORDED = "64c32e98f708f1d8d9c795ba0383179e692a69fa0815da63f5b1eb5a2d03dbd8"
 
 
-def test_sitting_1_is_the_plan_it_was_recorded_from_but_for_its_card():
-    """Two of its files are recorded and the rest run from it, so sitting 1's
-    plan changes in its device line only."""
-    raw = SITTINGS[0].read_bytes().replace(b"\r\n", b"\n")
+#: The first file of sitting 1 not yet recorded when its files gained retake
+#: slots (the Pi's bank, read 2026-12-09 23:25: v1s1-01 to v1s1-09 recorded).
+SITTING_1_FIRST_OPEN = "v1s1-10-a-near-one-breath-7"
+
+
+def test_sitting_1_is_the_plan_it_was_recorded_from_but_for_its_card_and_its_open_files_retake_slots():
+    """Its recorded files keep the plan they were recorded from, so sitting
+    1's plan changes in its device line and in the retake_slots each file
+    from v1s1-10 on names (the maintainer, 2026-12-09); the plan's own
+    default stays 1."""
+    doc = json.loads(SITTINGS[0].read_text(encoding="utf-8"))
+    ids = [f["id"] for f in doc["files"]]
+    assert doc["retake_slots"] == 1
+    assert not any("retake_slots" in f for f in doc["files"][:ids.index(SITTING_1_FIRST_OPEN)])
+    for f in doc["files"][ids.index(SITTING_1_FIRST_OPEN):]:
+        f.pop("retake_slots", None)
+    raw = (json.dumps(doc, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
     assert raw.count(f'"device": "{CARD}"'.encode()) == 1
     then = raw.replace(f'"device": "{CARD}"'.encode(), b'"device": "plughw:3,0"')
     assert record.hashlib.sha256(then).hexdigest() == SITTING_1_RECORDED
@@ -347,11 +361,13 @@ def test_only_the_block_with_the_gain_control_off_asks_for_a_room_response():
 
 
 def test_each_sitting_holds_the_minutes_the_maintainer_agreed():
-    """Sitting 1 is 31 min of audio, about 45 at the robot (D5). Sitting 2
-    was 33 min 40 s and gains 4 min (0.5.8-D1 (a) and (b)): 37 min 40 s,
+    """Sitting 1 was 31 min of audio, about 45 at the robot (D5). Sitting 2
+    was 33 min 40 s and gained 4 min (0.5.8-D1 (a) and (b)): 37 min 40 s,
     about 70 to 75 at the robot with its nine moves, which the maintainer
-    took on 2026-12-01, able to stop after v1s2-21, the last file in room A."""
-    assert [p.seconds for p in plans()] == [31 * 60, 37 * 60 + 40]
+    took on 2026-12-01, able to stop after v1s2-21, the last file in room A.
+    The retake slots he asked for on 2026-12-09 add 1 min 38 s and 3 min 20 s
+    of the plans' own slots: 32 min 38 s and 41 min."""
+    assert [p.seconds for p in plans()] == [32 * 60 + 38, 41 * 60]
     for plan in plans():
         assert all(f.seconds <= 100 for f in plan.files)
     plan2 = plans()[1]
@@ -359,6 +375,30 @@ def test_each_sitting_holds_the_minutes_the_maintainer_agreed():
     room_a = plan2.files[:ids.index("v1s2-21-a-near-pauses-2-gain-off") + 1]
     assert {f.where["room"] for f in room_a} == {"room-a"}
     assert {f.where["room"] for f in plan2.files[len(room_a):]} == {"room-b"}
+
+
+def test_each_file_not_yet_recorded_holds_up_to_three_retake_slots_within_100_s():
+    """The maintainer, 2026-12-09: a second slip in one file had nowhere to
+    go. Each file not yet recorded holds three slots for retakes at its end,
+    or as many as keep it within 100 s (verification-design.md 5.1); a file
+    of one long take holds none, and the recorded files keep the one they
+    were recorded with."""
+    s1, s2 = plans()
+    first_open = [f.id for f in s1.files].index(SITTING_1_FIRST_OPEN)
+    fewer = []
+    for f in s1.files[:first_open]:
+        assert f.retake_slots == (0 if {t.kind for t in f.takes} & record.LONG_KINDS else 1), f.id
+    for f in s1.files[first_open:] + s2.files:
+        if {t.kind for t in f.takes} & record.LONG_KINDS:
+            assert f.retake_slots == 0, f.id
+            continue
+        assert f.seconds <= record.MAX_FILE_S and (
+            f.retake_slots == 3 or record.replace(f, retake_slots=f.retake_slots + 1).seconds > record.MAX_FILE_S), f.id
+        if f.retake_slots < 3:
+            fewer.append((f.id, f.retake_slots))
+    assert fewer == [("v1s1-10-a-near-one-breath-7", 2)] + [(i, 1) for i in (
+        "v1s2-06-a-near-tv-wake", "v1s2-11-a-3m-away-wake", "v1s2-13-a-5m-wake", "v1s2-25-b-near-wake",
+        "v1s2-29-b-3m-wake")]
 
 
 def test_the_trial_is_38_seconds():
@@ -651,8 +691,14 @@ def test_the_cue_file_has_a_line_at_each_count_and_each_now(tmp_path):
     for k in range(4):
         want += [f"count {n} trial-30s-01-a-near {k + 1} {(5 + 8 * k - n) * 16000}" for n in (3, 2, 1)]
         want.append(f"now trial-30s-01-a-near {k + 1} {(5 + 8 * k) * 16000}")
-    assert [ln.rsplit(" due=", 1)[0] for ln in lines] == want
-    dues = [float(ln.rsplit(" due=", 1)[1]) for ln in lines]
+    # The r pressed after the second NOW is a `mark` line there, ahead of the third take's count-in.
+    want.insert(8, "mark trial-30s-01-a-near 2 208000")
+    assert [ln.split(" due=", 1)[0] for ln in lines] == want
+    mark = record_cue(lines[8])
+    assert {k: mark[k] for k in ("key", "take", "result")} == {
+        "key": "r", "take": "trial-30s-01-a-near/02", "result": "marked"}
+    assert float(mark["until"]) - float(mark["due"]) == pytest.approx(8.0, abs=0.01)  # the third NOW, 8 s on
+    dues = [float(record_cue(ln)["due"]) for ln in lines]
     assert dues == sorted(dues)
 
 
@@ -1653,3 +1699,99 @@ def test_both_sittings_check_and_dry_run_with_say_ahead(tmp_path, capsys):
     assert "01.s  said ahead, 4 s to its NOW" in capsys.readouterr().out
     plan = record.say_ahead(record.load_plan(SITTINGS[0]), 4)
     assert plan.seconds == record.load_plan(SITTINGS[0]).seconds + 4 * sum(f.slots for f in plan.files)
+
+
+# ------------------------------------------------------------------ r and p: the take said last (2026-12-09)
+
+class Presses(record.ScriptedKeys):
+    """Keys pressed in turn, each at the first poll whose slot is the one it names."""
+
+    def __init__(self, presses):
+        super().__init__({})
+        self.queue = list(presses)
+
+    def poll(self, file_id, slot):
+        if self.queue and self.queue[0][0] == slot:
+            return self.queue.pop(0)[1]
+        return None
+
+
+class EventKeys(record.ScriptedKeys):
+    """Keys pressed in turn while the screen's last event is the one named."""
+
+    def __init__(self, screen, presses):
+        super().__init__({})
+        self.screen, self.presses = screen, {ev: list(keys) for ev, keys in presses.items()}
+        self.slots: list[tuple[str, int]] = []
+
+    def poll(self, file_id, slot):
+        last = self.screen.events[-1][1] if self.screen.events else ""
+        keys = self.presses.get(last)
+        if keys:
+            self.slots.append((last, slot))
+            return keys.pop(0)
+        return None
+
+
+def mark_cues(path):
+    return [record_cue(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.startswith("mark ")]
+
+
+def test_each_press_is_cued_with_what_it_found(tmp_path):
+    """Before any NOW r finds nothing; then r marks take 1, a second r finds
+    it marked, p finds no take before it; r after the second NOW marks take
+    2, and with the one kept slot taken, says it goes to a file after."""
+    bank = make_bank(tmp_path)
+    cues = tmp_path / "cues.txt"
+    inner = ListScreen()
+    keys = Presses([(-1, "r"), (0, "r"), (0, "r"), (0, "p"), (1, "r")])
+    res = run(record.load_plan(TRIAL), bank, keys=keys, screen=record.CueScreen(inner, cues, wall=lambda: 0.0))
+    got = [(c["key"], c["take"], c["result"]) for c in mark_cues(cues)]
+    fid = "trial-30s-01-a-near"
+    assert got == [("r", "", "none"), ("r", f"{fid}/01", "marked"), ("r", f"{fid}/01", "already"),
+                   ("p", "", "none"), ("r", f"{fid}/02", "full")]
+    assert [n for n in inner.notes if "mark" in n][:5] == [
+        "nothing to mark (r) yet in this file", f"marked {fid}/01 (r): it is asked again at the end of this file",
+        f"{fid}/01 is marked already (r)", "nothing to mark (p) before the take said last",
+        f"marked {fid}/02 (r): no slot is left in this file, so it is asked in a file of its own after it"]
+    assert [r.id for r in res.files] == [fid, f"{fid}-retake1"]
+    assert [t["retake_of"] for t in manifest(bank, fid)["takes"]] == [None, None, None, f"{fid}/01"]
+    assert all(set(record.MARK_RESULTS) >= {c["result"]} for c in mark_cues(cues))
+
+
+def test_r_reaches_the_take_said_last_until_the_next_now_and_p_the_one_before(tmp_path):
+    """Said ahead: while take 4's line plays, r marks take 3 and p take 2;
+    once take 4's NOW has come, r marks take 4."""
+    bank = make_bank(tmp_path)
+    cues = tmp_path / "cues.txt"
+    inner = ListenScreen()
+    keys = EventKeys(inner, {"listen 3": ["r", "p"], "show 3.1": ["r"]})
+    plan = record.say_ahead(record.parse_plan(minimal_plan(["a", "a", "a", "a"])), 4)
+    run(plan, bank, keys=keys, screen=record.CueScreen(inner, cues, wall=lambda: 0.0, spoken=True))
+    assert keys.slots == [("listen 3", 2), ("listen 3", 2), ("show 3.1", 3)]
+    assert [(c["key"], c["take"], c["result"]) for c in mark_cues(cues)] == [
+        ("r", "t-01/03", "marked"), ("p", "t-01/02", "full"), ("r", "t-01/04", "full")]
+    takes = manifest(bank, "t-01")["takes"]
+    assert [t["id"] for t in takes if t["exclude"]] == ["t-01/02", "t-01/03", "t-01/04"]
+    assert takes[4]["retake_of"] == "t-01/03"
+    for c in mark_cues(cues):  # each confirmation is due before the NOW after the press
+        assert 0 < float(c["until"]) - float(c["due"]) <= 4 + 6
+
+
+def test_a_take_marked_while_a_kept_slot_goes_unused_is_asked_in_the_next(tmp_path):
+    """A slot kept for a retake that had none asks for nothing. Marks made
+    after it started go to the slots after it, in turn: the retake of take
+    2 (r) in slot 4 and of take 1 (p) in slot 5, and none is lost."""
+    bank = make_bank(tmp_path)
+    plan = record.parse_plan(minimal_plan(["a", "a"], retake_slots=3))
+    res = run(plan, bank, keys=Presses([(2, "r"), (2, "p")]))
+    takes = manifest(bank, "t-01")["takes"]
+    assert [(t["id"], t["retake_of"], t["slot"]["start"]) for t in takes] == [
+        ("t-01/01", None, 5 * 16000), ("t-01/02", None, 11 * 16000),
+        ("t-01/03", "t-01/02", 23 * 16000), ("t-01/04", "t-01/01", 29 * 16000)]
+    assert [r.id for r in res.files] == ["t-01"] and res.files[0].unprompted == 0 and not res.left
+    assert check.check(bank, [], False)[2] == 0
+
+
+def test_the_screen_says_what_r_and_p_mark():
+    assert "r: redo the take you said last" in record.KEYS_LINE and "p: the one before it" in record.KEYS_LINE
