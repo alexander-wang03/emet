@@ -52,16 +52,18 @@ def crossings(x: list[int]) -> int:
 def test_the_tones_are_quiet_short_and_faded_over_5_ms():
     rate, tick = frames(sit.SOUNDS["count"])
     _, now = frames(sit.SOUNDS["now"])
-    assert rate == sit.TONE_RATE
-    assert len(tick) == rate * 40 // 1000 and len(now) == rate * 160 // 1000
-    assert max(map(abs, tick)) <= 0.06 * 32767 + 1 and max(map(abs, now)) <= 0.10 * 32767 + 1
+    assert rate == sit.TONE_RATE == sit.PLAY_RATE
+    assert len(tick) == rate * 40 // 1000 and len(now) == rate * 300 // 1000  # NOW about 300 ms
+    assert max(map(abs, tick)) <= 0.06 * 32767 + 1 and max(map(abs, now)) <= 0.12 * 32767 + 1
     assert max(map(abs, tick)) > 0.05 * 32767  # quiet, and still there
     fade = rate * 5 // 1000
     for x in (tick, now):  # each end rises and falls over the whole 5 ms
         peak = max(map(abs, x))
         assert max(map(abs, x[:fade // 2])) < 0.5 * peak and max(map(abs, x[-(fade // 2):])) < 0.5 * peak
         assert max(map(abs, x[fade // 2:fade])) >= 0.5 * peak  # and is up to half by 5 ms, not later
-    assert crossings(now) / len(now) > crossings(tick) / len(tick)  # NOW is the higher tone
+    half = len(now) // 2
+    assert crossings(now[half:]) > crossings(now[:half]) > 0  # two notes, the second higher
+    assert crossings(now) / len(now) > crossings(tick) / len(tick)  # NOW is higher than a tick on the whole
 
 
 def test_the_warning_is_two_low_tones_with_a_gap():
@@ -94,9 +96,14 @@ def test_the_player_says_what_to_use_without_winsound(monkeypatch):
 
 
 def test_the_test_tone_plays_the_four_once_and_says_to_wear_earbuds():
-    played, slept, out = [], [], io.StringIO()
-    sit.test_tone(played.append, sleep=slept.append, out=out)
-    assert played == [sit.SOUNDS["count"]] * 3 + [sit.SOUNDS["now"]] and slept == [1.0, 1.0, 1.0]
+    played, out = [], io.StringIO()
+    sit.test_tone(played.append, out=out)
+    (wav,) = played  # one wav, as a take is played
+    assert_lead(wav)
+    rate, x = frames(wav)
+    starts = [round(a, 2) for a, _b in bursts(x, rate)]
+    lead = sit.LEAD_S
+    assert starts == [round(lead + k, 2) for k in (0.0, 1.0, 2.0, 3.0)]
     assert "earbuds or headphones" in out.getvalue() and "in the recording" in out.getvalue()
 
 
@@ -219,9 +226,10 @@ def sitting(ssh, played, **kw):
 
 def test_a_sitting_runs_the_prompter_with_the_terminal_and_sounds_its_cues_while_it_runs():
     played: list[bytes] = []
-    ssh = Ssh(tails=[(cue_lines(), False)], done=lambda: len(played) == 4, code=7)
+    clock = Clock(1000.0)
+    ssh = Ssh(tails=[(cue_lines(), False)], done=lambda: len(played) == 1, code=7)
     began = time.monotonic()
-    code, out, err = sitting(ssh, played, wall=lambda: 1000.0)
+    code, out, err = sitting(ssh, played, wall=clock, sleep=clock.sleep)
     assert code == 7 and time.monotonic() - began < 3  # the cue connection is stopped, then waited for
     cues = "~/voicebank/logs/cues-20261125-093000.txt"
     assert ssh.runs == [(["ssh", "-o", "BatchMode=yes", "emet-pi", 'cat "$HOME"/emet-ci/source.json'],
@@ -237,8 +245,11 @@ def test_a_sitting_runs_the_prompter_with_the_terminal_and_sounds_its_cues_while
         "tools/bank/plans/v1-sitting-1.json", "~/voicebank", cues, ["--again", "v1s1-02-a-near-wake-1"], "~/emet-ci/emet")]
     assert ssh.prompter.kwargs == {}  # the terminal is passed straight through
     assert tail.calls == ["terminate"] and ssh.prompter.calls == []
-    assert played == [sit.SOUNDS["count"]] * 3 + [sit.SOUNDS["now"]]  # all four before the prompter ended
-    assert out.splitlines()[1] == sit.EARBUDS and "4 cue(s) sounded, 0 dropped as late, 0 tone(s) failed" in out
+    # Without --say the first count makes the take's wav: 2, 1 and NOW at their times; the 3 is inside the lead.
+    (wav,) = played
+    rate, x = frames(wav)
+    assert [round(a, 2) for a, _b in bursts(x, rate)] == [0.85, 1.85, 2.85]
+    assert out.splitlines()[1] == sit.EARBUDS and "3 cue(s) sounded in 1 sound(s), 0 dropped as late" in out
     assert err == ""
 
 
@@ -269,71 +280,64 @@ def test_the_record_of_a_tree_lies_beside_it():
 
 
 def test_a_cue_that_comes_late_is_dropped_never_played_in_a_burst():
-    """The first three arrive on time; the NOW comes 2 s after it was due,
-    against the 0.05 s of the quickest, so it is dropped."""
-    played: list[bytes] = []
-    arrivals = iter([100.05, 101.05, 102.06, 105.0])
-    state = sit.Cues(lambda: Tail(["ssh"], cue_lines(due=100.0)), played.append, io.StringIO(),
-                     wall=lambda: next(arrivals))
-    deadline = time.monotonic() + 5
-    while state.played + state.late < 4 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    state.stop()
-    assert played == [sit.SOUNDS["count"]] * 3 and state.late == 1
+    """The first take's cues arrive on time; the second take's all arrive
+    2 s after they were due, against the 0.05 s of the quickest: each is
+    dropped, so its ticks never sound as one burst."""
+    rig = Rig(voices=None)
+    for ln in cue_lines(due=100.0):
+        rig.at(float(ln.split("due=")[1]) + 0.05, ln)
+    second = [ln.replace("v1s1-03 1", "v1s1-03 2") for ln in cue_lines(due=110.0)]
+    for ln in second:
+        rig.at(115.0, ln)
+    assert len(rig.calls) == 1 and rig.state.late == 4
 
 
 def test_the_clocks_need_not_agree():
-    """With the Pi's clock 40 s behind the laptop's, every cue is on time."""
-    played: list[bytes] = []
-    arrivals = iter([140.05, 141.06, 142.05, 143.07])
-    state = sit.Cues(lambda: Tail(["ssh"], cue_lines(due=100.0)), played.append, io.StringIO(),
-                     wall=lambda: next(arrivals))
-    deadline = time.monotonic() + 5
-    while state.played < 4 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    state.stop()
-    assert state.played == 4 and state.late == 0
+    """With the Pi's clock 40 s behind the laptop's, the NOW still sounds 3 s after the first count."""
+    rig = Rig(voices=None)
+    for ln in cue_lines(due=100.0):
+        rig.at(float(ln.split("due=")[1]) + 40.05, ln)
+    ((t, wav),) = rig.calls
+    rate, x = frames(wav)
+    assert abs(t + bursts(x, rate)[-1][0] - 143.05) < 0.01 and rig.state.late == 0
 
 
 def test_a_failed_tone_is_said_at_once_and_the_cues_go_on():
-    played: list[bytes] = []
     failures = []
 
     def flaky(wav):
         if not failures:
             failures.append(1)
             raise RuntimeError("Failed to play sound")
-        played.append(wav)
 
-    err = io.StringIO()
-    state = sit.Cues(lambda: Tail(["ssh"], cue_lines()), flaky, err, wall=lambda: 0.0)
-    deadline = time.monotonic() + 5
-    while state.played + state.failed < 4 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert "a tone failed to play (RuntimeError: Failed to play sound); the cues go on" in err.getvalue()
-    state.stop()
-    assert state.failed == 1 and state.played == 3 and played[-1] == sit.SOUNDS["now"]
+    rig = Rig(voices=None, play=flaky)
+    rig.at(100.0, cue_lines(due=100.0)[0])
+    rig.at(110.0, cue_lines(due=110.0)[0].replace("v1s1-03 1", "v1s1-03 2"))
+    assert "a sound failed to play (RuntimeError: Failed to play sound); the cues go on" in rig.err.getvalue()
+    assert rig.state.failed == 1 and rig.state.sounds == 1 and rig.state.played == 3
 
 
 def test_a_cue_connection_that_ends_is_started_again_with_a_warning():
     """The first connection gives one cue and ends while the prompter runs:
     the warning sounds, it is said on the terminal, and a second connection
-    on the same file brings the rest."""
+    on the same file brings the rest, which are already in the take's wav."""
     played: list[bytes] = []
+    clock = Clock(0.0)
     first, rest = cue_lines()[:1], cue_lines()[1:]
-    ssh = Ssh(tails=[(first, True), (rest, False)],
-              done=lambda: played.count(sit.SOUNDS["count"]) + played.count(sit.SOUNDS["now"]) == 4)
-    code, out, err = sitting(ssh, played, wall=lambda: 0.0)
+    ssh = Ssh(tails=[(first, True), (rest, False)], done=lambda: len(played) == 2 and len(ssh.tail_procs) == 2)
+    code, out, err = sitting(ssh, played, wall=clock, sleep=clock.sleep)
     assert code == 0 and len(ssh.tail_procs) == 2 and ssh.tail_procs[0].args == ssh.tail_procs[1].args
-    assert played == [sit.SOUNDS["count"], sit.SOUNDS["warning"]] + [sit.SOUNDS["count"]] * 2 + [sit.SOUNDS["now"]]
+    assert played[1] == sit.lead_sound(sit.SOUNDS["warning"])
     assert "the cue connection ended (ssh exit 255); cues were lost, starting it again" in err
     assert "the cue connection started again 1 time(s)" in out
 
 
 def test_a_cue_connection_that_keeps_ending_is_given_up_with_a_warning():
     played: list[bytes] = []
-    ssh = Ssh(tails=[], done=lambda: played.count(sit.SOUNDS["warning"]) == sit.RESTARTS + 1)
-    code, out, err = sitting(ssh, played, wall=lambda: 0.0)
+    clock = Clock(0.0)
+    warning = sit.lead_sound(sit.SOUNDS["warning"])
+    ssh = Ssh(tails=[], done=lambda: played.count(warning) == sit.RESTARTS + 1)
+    code, out, err = sitting(ssh, played, wall=clock, sleep=clock.sleep)
     assert len(ssh.tail_procs) == sit.RESTARTS + 1
     assert err.count("starting it again") == sit.RESTARTS and "no more tones in this sitting" in err
 
@@ -370,7 +374,7 @@ def test_main_plays_the_test_tone_and_passes_every_option_on(monkeypatch):
     played = []
     monkeypatch.setattr(sit, "winsound_player", lambda: played.append)
     monkeypatch.setattr(sit.time, "sleep", lambda s: None)
-    assert sit.main(["--test-tone"]) == 0 and len(played) == 4
+    assert sit.main(["--test-tone"]) == 0 and len(played) == 1
     seen = {}
     monkeypatch.setattr(sit, "sit", lambda plan, extra, **kw: seen.update(plan=plan, extra=extra, kw=kw) or 0)
     assert sit.main(["plans/x.json", "--again", "f-1", "--host", "pi2", "--tree", "~/t", "--bank", "~/rehearsal",
@@ -410,8 +414,28 @@ def test_each_cue_says_its_line_the_delivery_first():
     assert sit.spoken("file f due=1 " + q({"kind": "takes", "take": "", "text": ""})) == \
         "Next file, press Enter when ready."
     assert sit.spoken("place f due=1 " + q({"where": "room-a, about 3 m, facing the robot", "ask": "1"})) == \
-        "Move to room A, about 3 metres, facing the robot. Type the distance in metres, then press Enter."
+        ("You should now be at room A, about 3 metres, facing the robot. Type the distance in metres from the robot "
+         "to your mouth, then press Enter.")
     assert sit.spoken("count 3 f 1 0 due=1") is None and sit.spoken("") is None
+
+
+def test_a_file_at_a_new_place_says_where_before_enter_and_a_room_tone_says_stay_silent():
+    """Ledger L141: the place in the file's own line, before Enter. Ledger
+    L140: a room-tone file is announced as an instruction."""
+    q = record.cue_fields
+    where = "room-a, about 3 m, facing the robot"
+    assert sit.spoken("file f due=1 " + q({"kind": "takes", "where": where, "take": "", "text": "", "moved": "1"})) == \
+        "The next file is at a new place, room A, about 3 metres, facing the robot. Move there, then press Enter."
+    tone = {"kind": "room_tone", "where": where, "take": "room_tone", "text": "nobody speaks", "for": "60"}
+    assert sit.spoken("file f due=1 " + q(dict(tone, moved="1"))) == (
+        "The next file is at a new place, room A, about 3 metres, facing the robot. Move there. Then, stay silent "
+        "for about a minute. Nothing to say. Press Enter when ready.")
+    assert sit.spoken("file f due=1 " + q(dict(tone, moved="0"))) == \
+        "Next file: Stay silent for about a minute. Nothing to say. Press Enter when ready."
+    assert sit.spoken("file f due=1 " + q(dict(tone, moved="0"))).count("nobody") == 0
+    for path in sorted(PLANS.glob("v1-sitting-*.json")):
+        lines = sit.plan_lines(record.load_plan(path), 6)
+        assert any(ln.startswith("The next file is at a new place, room A") for ln in lines)
 
 
 def test_a_value_with_spaces_or_an_equals_sign_survives_the_cue_line():
@@ -553,6 +577,9 @@ class Clock:
     def __call__(self):
         return self.t
 
+    def sleep(self, s):
+        self.t += max(0.0, s)
+
 
 def speaking(lines, voices, clock):
     played: list[bytes] = []
@@ -572,55 +599,64 @@ def wait_for(cond):
         time.sleep(0.01)
 
 
-def say_line(text, due, ahead=5.0, kind="one_breath"):
-    return (f"say f-1 1 0 due={due:.3f} until={due + ahead:.3f} "
+def say_line(text, due, ahead=5.0, kind="one_breath", slot=1):
+    return (f"say f-1 {slot} 0 due={due:.3f} until={due + ahead:.3f} "
             + record.cue_fields({"kind": kind, "delivery": "", "text": text}) + "\n")
 
 
 def test_a_line_plays_then_the_ticks_after_it_then_now_and_ticks_under_it_are_passed_over():
-    """A 2 s line from 100.0: the tick due at 102.0 falls under it (the line
-    and its fade end after 102.0), the ticks at 103.0 and 104.0 and the NOW
-    at 105.0 play."""
-    clock = Clock(100.0)
+    """A 2 s line from the say cue at 100.0, S = 5: the take is one wav; the
+    tick 3 s before the NOW falls under the line and is left out, the ticks
+    2 and 1 s before it and the NOW sound at their times."""
     line = sit.shape(speech(2.0))
-    lines = [say_line("hey emet, thank you", 100.0)]
-    lines += [f"count {n} f-1 1 0 due={105.0 - n:.3f}\n" for n in (3, 2, 1)] + ["now f-1 1 0 due=105.000\n"]
-    state, played, _err = speaking(lines, {"hey emet, thank you": line}, clock)
-    wait_for(lambda: state.played + state.under_line + state.late >= 4)
-    state.stop()
-    assert played[0] == line and state.spoke == 1
-    assert state.under_line == 1 and played[1:] == [sit.SOUNDS["count"]] * 2 + [sit.SOUNDS["now"]]
+    rig = Rig(voices={"hey emet, thank you": line})
+    rig.take("hey emet, thank you", 100.0, ahead=5.0)
+    ((t, wav),) = rig.calls
+    rate, x = frames(wav)
+    parts = bursts(x, rate)
+    assert abs(parts[0][0] - sit.LEAD_S - 0.03) < 0.01 and abs(parts[0][1] - parts[0][0] - 2.0) < 0.01
+    assert [round(t + a, 2) for a, _b in parts[1:]] == [103.0, 104.0, 105.0]
+    assert rig.state.spoke == 1 and rig.state.left_out == 1 and rig.state.played == 3
 
 
 def test_a_line_that_would_run_past_its_now_is_cut_and_the_log_says_so():
-    clock = Clock(100.0)
     long = sit.shape(speech(6.0))
-    state, played, err = speaking([say_line("a long one", 100.0, ahead=5.0)], {"a long one": long}, clock)
-    wait_for(lambda: state.spoke + state.failed >= 1)
-    state.stop()
-    (wav,) = played
-    assert sit.wav_seconds(wav) <= 5.0 - sit.GUARD_S + 0.01 and state.cut == 1
-    assert "f-1 prompt 1: its line is 6.1 s" in err.getvalue() and "the screen shows it whole" in err.getvalue()
-    _rate, x = frames(wav)
-    assert abs(x[-1]) < 0.01 * 32767  # faded, so the cut makes no click
+    rig = Rig(voices={"a long one": long})
+    rig.take("a long one", 100.0, ahead=5.0)
+    ((t, wav),) = rig.calls
+    rate, x = frames(wav)
+    parts = bursts(x, rate)
+    line_end, now = t + parts[0][1], t + parts[-1][0]
+    assert abs(now - 105.0) < 0.01 and now - line_end >= sit.GUARD_S - 0.01 and rig.state.cut == 1
+    assert len(parts) == 2  # the line and the NOW: every tick fell under the line
+    err = rig.err.getvalue()
+    assert "f-1 prompt 1: its line is 6.1 s" in err and "the screen shows it whole" in err
+    end = int(round((parts[-1][0] - sit.GUARD_S) * rate))  # where the line was cut
+    assert max(map(abs, x[end - 3:end])) < 0.02 * 32767  # faded, so the cut makes no click
 
 
 def test_a_line_with_no_room_left_or_no_voice_is_shown_only():
-    clock = Clock(104.8)  # the say cue arrives 4.8 s after it was written, its NOW 0.2 s away
-    state, played, err = speaking([f"count 3 f-1 1 0 due=104.750\n", say_line("x", 100.0), say_line("y", 104.8)],
-                                  {"x": speech(1.0)}, clock)
-    wait_for(lambda: state.unspoken >= 2)
-    state.stop()
-    assert played == [sit.SOUNDS["count"]] and state.unspoken == 2
-    assert "too little for its line" in err.getvalue() and "no voice for f-1 prompt 1 ('y')" in err.getvalue()
+    """The say cue of x arrives 4.6 s after it was written: its NOW 0.4 s
+    away, too little for the line, so the wav holds the NOW alone. y has no
+    voice: its wav holds its ticks and NOW."""
+    rig = Rig(voices={"x": sit.shape(speech(1.0))})
+    rig.at(100.0, "count 3 f-0 1 0 due=100.000\n")  # the quickest offset, 0
+    rig.at(110.0 + 4.6, say_line("x", 110.0, slot=2))
+    rig.take("y", 120.0, slot=3)
+    assert len(rig.calls) == 3 and rig.state.unspoken == 2
+    err = rig.err.getvalue()
+    assert "too little for its line" in err and "no voice for f-1 prompt 3 ('y')" in err
+    rate, x = frames(rig.calls[1][1])
+    assert len(bursts(x, rate)) == 1
+    rate, y = frames(rig.calls[2][1])
+    assert len(bursts(y, rate)) == 4
 
 
 def test_without_voices_the_spoken_cues_are_passed_over_as_before():
-    clock = Clock(100.0)
-    state, played, _err = speaking([say_line("x", 100.0), "now f-1 1 0 due=100.000\n"], None, clock)
-    wait_for(lambda: state.played >= 1)
-    state.stop()
-    assert played == [sit.SOUNDS["now"]] and "line(s) spoken" not in state.summary()
+    rig = Rig(voices=None)
+    rig.at(100.0, say_line("x", 100.0))
+    rig.at(100.0, "place f-1 due=100.000 where=x ask=1\n")
+    assert rig.calls == [] and "line(s) spoken" not in rig.state.summary()
 
 
 class SayingSsh(Ssh):
@@ -664,10 +700,14 @@ def test_say_with_a_plan_it_cannot_read_starts_no_prompter():
 
 
 def test_the_test_tone_speaks_a_line_first_when_given_one():
-    played, slept = [], []
-    line = speech(0.5)
-    sit.test_tone(played.append, sleep=slept.append, out=io.StringIO(), line=line)
-    assert played == [line] + [sit.SOUNDS["count"]] * 3 + [sit.SOUNDS["now"]]
+    played = []
+    line = sit.shape(speech(0.5))
+    sit.test_tone(played.append, out=io.StringIO(), line=line)
+    (wav,) = played
+    rate, x = frames(wav)
+    starts = [a for a, _b in bursts(x, rate)]
+    assert len(starts) == 5 and abs(starts[0] - sit.LEAD_S - 0.03) < 0.01
+    assert [round(b - a, 2) for a, b in zip(starts[1:], starts[2:])] == [1.0, 1.0, 1.0]
 
 
 # ------------------------------------------------------------------ the name as the voice is given it (2026-12-09)
@@ -738,10 +778,15 @@ def test_the_defaults_are_ones_the_test_plays_and_the_decoy_respelled_is_sitting
     assert not sit.NAME_RE.search(sit.TEST_DECOY) and sit.NAME_RE.fullmatch(sit.TEST_PHRASE.split()[-1])
 
 
+def word_wav(text: str) -> bytes:
+    """A stand-in rendered line, its length set by the text, so each is told apart."""
+    return sit.as_wav(sit.sine(300.0 + len(text), 100 + 10 * len(text), 0.2, sit.PLAY_RATE), sit.PLAY_RATE)
+
+
 def stand_in_render(asked):
     def render_with(lines, spelling, decoy):
         asked.append((list(lines), spelling, decoy))
-        return sit.Voices(wavs={ln: (sit.for_voice(ln, spelling, decoy) + "|").encode() for ln in lines},
+        return sit.Voices(wavs={ln: word_wav(sit.for_voice(ln, spelling, decoy)) for ln in lines},
                           voice_of={ln: "stand-in" for ln in lines}, sent_chars=len(lines), spelling=spelling,
                           decoy_spelling=decoy)
     return render_with
@@ -752,9 +797,10 @@ def test_say_test_plays_each_spelling_then_each_decoy_numbered_on_through_both()
     code = sit.say_test(["Ehmet", "Emmet"], ["Emmut", "Emmyt"], stand_in_render([]), played.append,
                         sleep=slept.append, out=out)
     assert code == 0
-    assert played == [b"Number one.|", b"hey Ehmet|", b"Number two.|", b"hey Emmet|",
-                      b"Number three.|", b"Say only this: hey Emmut|", b"Say only this: hey Emmut, how was school|",
-                      b"Number four.|", b"Say only this: hey Emmyt|", b"Say only this: hey Emmyt, how was school|"]
+    texts = ["Number one.", "hey Ehmet", "Number two.", "hey Emmet", "Number three.", "Say only this: hey Emmut",
+             "Say only this: hey Emmut, how was school", "Number four.", "Say only this: hey Emmyt",
+             "Say only this: hey Emmyt, how was school"]
+    assert played == [sit.lead_sound(word_wav(t)) for t in texts]
     assert slept == [0.4, 1.5] * 2 + [0.4, 0.8, 1.5] * 2
     text = out.getvalue()
     assert "1  'hey Ehmet'   --say-spelling Ehmet   (the default)" in text and "2  'hey Emmet'   --say-spelling Emmet" in text
@@ -836,38 +882,279 @@ def test_the_mark_tone_is_two_rising_notes_unlike_the_others():
     assert sit.SOUNDS["mark"] not in (sit.SOUNDS["count"], sit.SOUNDS["now"], sit.SOUNDS["warning"])
 
 
-def test_a_press_is_confirmed_by_its_words_before_the_next_now_and_a_tick_under_them_passes():
-    clock = Clock(100.0)
+def test_a_press_is_confirmed_by_its_words_before_the_next_take_in_a_wav_of_its_own():
+    """r pressed just after a NOW, while that take's wav still plays: its
+    words wait for the wav to end, then play alone, before the next take."""
     marked = sit.shape(speech(0.7))
-    lines = [mark_line(100.0, until=105.0), "count 3 f-1 4 0 due=100.300\n", "now f-1 4 0 due=105.000\n"]
-    state, played, err = speaking(lines, {"Marked.": marked}, clock)
-    wait_for(lambda: state.played + state.under_line >= 2)
-    state.stop()
-    assert played == [marked, sit.SOUNDS["now"]] and state.confirmed == 1 and state.under_line == 1
-    assert "1 key press(es) confirmed in the earbuds" in state.summary() and err.getvalue() == ""
+    rig = Rig(voices={"Marked.": marked, "one": sit.shape(speech(1.0)), "two": sit.shape(speech(1.0))})
+    rig.take("one", 100.0, ahead=5.0)
+    rig.at(105.1, mark_line(105.1, until=118.0))  # the next take's say cue at 113.0
+    rig.take("two", 113.0, ahead=5.0, slot=2)
+    assert [w for _t, w in rig.calls][1] == sit.lead_sound(marked) and len(rig.calls) == 3
+    rig.assert_one_at_a_time()
+    assert rig.calls[1][0] >= 105.0 + sit.NOW_S  # after the take's wav, never cutting it
+    assert rig.state.confirmed == 1 and "1 key press(es) confirmed in the earbuds" in rig.state.summary()
+    assert rig.err.getvalue() == ""
 
 
-def test_a_press_with_too_little_room_for_its_words_sounds_the_tone_and_with_none_is_shown_only():
-    clock = Clock(104.0)  # pressed 1 s before the next NOW: room for the tone and too little for the words
-    long = sit.shape(speech(2.0))
-    lines = [mark_line(104.0, until=105.0, result="full"), mark_line(104.9, until=105.0, result="full")]
-    state, played, err = speaking(lines, {"No slot left. Marked for after this file.": long}, clock)
-    wait_for(lambda: state.confirmed + state.unconfirmed >= 2)
-    state.stop()
-    assert played == [sit.SOUNDS["mark"]] and state.confirmed == 1 and state.unconfirmed == 1
-    assert "too close to confirm it aloud" in err.getvalue()
+def test_a_press_too_close_to_the_next_take_begins_that_takes_wav_words_or_tone():
+    """Pressed 0.2 s before the next take's say cue: the confirmation waits
+    and the next take's wav begins with it, its words when the line keeps
+    room, else the mark tone."""
+    marked = sit.shape(speech(0.7))
+    words = {"Marked.": marked, "two": sit.shape(speech(1.0)), "long": sit.shape(speech(4.0))}
+    for line, expect in (("two", "words"), ("long", "tone")):
+        rig = Rig(voices=dict(words))
+        rig.take("two", 100.0, ahead=5.0)
+        rig.at(112.8, mark_line(112.8, until=118.0))
+        rig.take(line, 113.0, ahead=5.0, slot=2)
+        assert len(rig.calls) == 2 and rig.state.held == 1 and rig.state.confirmed == 1
+        rate, x = frames(rig.calls[1][1])
+        first = bursts(x, rate)[0]
+        assert abs(first[0] - sit.LEAD_S) < 0.04
+        length = first[1] - first[0]
+        if expect == "words":
+            assert abs(length - 0.7) < 0.02
+        else:
+            assert length < 0.06  # the mark tone's first note
+        assert abs(rig.calls[1][0] + bursts(x, rate)[-1][0] - 118.0) < 0.01  # the NOW kept its time
+        assert "confirmed at the start of that take's sound" in rig.err.getvalue()
 
 
 def test_without_voices_a_press_sounds_the_mark_tone_and_with_no_next_now_its_words_play_whole():
-    clock = Clock(100.0)
-    state, played, _err = speaking([mark_line(100.0, until=101.0)], None, clock)
-    wait_for(lambda: state.confirmed >= 1)
-    state.stop()
-    assert played == [sit.SOUNDS["mark"]]
-    clock = Clock(100.0)
+    rig = Rig(voices=None)
+    rig.at(100.0, mark_line(100.0, until=110.0))
+    assert [w for _t, w in rig.calls] == [sit.lead_sound(sit.SOUNDS["mark"])]
     words = sit.shape(speech(3.0))
-    state, played, _err = speaking([mark_line(100.0, result="full")],
-                                   {"No slot left. Marked for after this file.": words}, clock)
-    wait_for(lambda: state.confirmed >= 1)
-    state.stop()
-    assert played == [words]
+    rig = Rig(voices={"No slot left. Marked for after this file.": words})
+    rig.at(100.0, mark_line(100.0, result="full"))
+    assert [w for _t, w in rig.calls] == [sit.lead_sound(words)]
+
+
+# ------------------------------------------------------------------ one wav for each take (2026-12-15)
+#
+# The maintainer, 2026-12-15, after v1s1-17-a-3m-wake-1 with --say --say-ahead 6:
+# "The voice gets cut off half the time ... And there are no beeps for
+# signifying when a recording starts." winsound plays one sound at a time,
+# and an output that sleeps in silence swallows a short tone whole.
+
+def bursts(x: list[int], rate: int, level: float = 0.02 * 32767, gap_ms: int = 8) -> list[tuple[float, float]]:
+    """(start, end) seconds of each stretch louder than `level`, in 1 ms windows, joined across gaps under gap_ms."""
+    w = rate // 1000
+    out: list[list[int]] = []
+    for k in range(0, len(x) // w):
+        if max(map(abs, x[k * w:(k + 1) * w])) > level:
+            if out and k - out[-1][1] <= gap_ms:
+                out[-1][1] = k + 1
+            else:
+                out.append([k, k + 1])
+    return [(a / 1000, b / 1000) for a, b in out]
+
+
+def assert_lead(wav: bytes) -> None:
+    """The first LEAD_S of a wav is low noise, with no sample zero and none above twice NOISE_LEVEL."""
+    rate, x = frames(wav)
+    lead = x[:int(sit.LEAD_S * rate)]
+    assert len(lead) == int(sit.LEAD_S * rate) and all(lead), "a wav without its noise lead"
+    assert max(map(abs, lead)) <= 2 * sit.NOISE_LEVEL * 32767, "a sound inside the lead"
+
+
+class Rig:
+    """A sitting's Cues fed cue lines by hand on a fake clock. The player
+    records each call's time and bytes; with `waits` it moves the clock on
+    by the wav's length, as winsound does, else it returns at once, so a
+    call made while an earlier wav is due to be playing shows."""
+
+    def __init__(self, voices, play=None, t=0.0, waits=False):
+        self.clock = Clock(t)
+        self.calls: list[tuple[float, bytes]] = []
+
+        def player(wav):
+            self.calls.append((self.clock.t, wav))
+            if play is not None:
+                play(wav)
+            if waits:
+                self.clock.t += sit.wav_seconds(wav)
+        self.err = io.StringIO()
+        self.state = sit.Cues(None, player, self.err, wall=self.clock, voices=voices, sleep=self.clock.sleep)
+
+    def at(self, t, line):
+        self.clock.t = max(self.clock.t, t)
+        self.state.cue(line)
+
+    def take(self, text, due, ahead=6.0, slot=1, lag=0.0, kind="one_breath"):
+        """A take's say cue, its counts and its NOW, each arriving `lag` after it was due."""
+        self.at(due + lag, say_line(text, due, ahead, kind=kind, slot=slot))
+        for n in record.COUNT_IN:
+            self.at(due + ahead - n + lag, f"count {n} f-1 {slot} 0 due={due + ahead - n:.3f}\n")
+        self.at(due + ahead + lag, f"now f-1 {slot} 0 due={due + ahead:.3f}\n")
+
+    def assert_one_at_a_time(self):
+        for (t0, w0), (t1, _w1) in zip(self.calls, self.calls[1:]):
+            assert t1 >= t0 + sit.wav_seconds(w0) - 1e-6, f"a call at {t1:.3f} while a wav played until " \
+                                                         f"{t0 + sit.wav_seconds(w0):.3f}"
+
+
+#: The takes of v1s1-17-a-3m-wake-1, as the maintainer's cue file of 2026-12-15 has them.
+HIS_TAKES = ["hey emet ... what time is it", "hey emet ... remind me to call my sister tomorrow morning",
+             "hey emet ... how far away is the moon", "hey emet ... I think the kitchen tap is dripping again",
+             "hey emet ... play something quiet", "hey emet ... did anyone come to the door while I was out",
+             "hey emet ... what is the capital of Mongolia", "hey emet ... I am going to bed early tonight"]
+
+
+def his_file(rig, ahead=6.0, every=8.0, t=2003.608, after=None):
+    """The file's line, its place 60 s later, then its eight takes, a say
+    cue every S + every_s seconds; after(k, says) is called after take k."""
+    q = record.cue_fields
+    where = "room-a, about 3 m, facing the robot"
+    rig.at(t, f"file v1s1-17 due={t:.3f} " + q({"kind": "takes", "where": where, "take": "", "text": "",
+                                                  "for": "", "moved": "1"}))
+    rig.at(t + 60, f"place v1s1-17 due={t + 60:.3f} " + q({"where": where, "ask": "1"}))
+    says = [t + 74.336 + k * (ahead + every) for k in range(len(HIS_TAKES))]
+    for k, (text, due) in enumerate(zip(HIS_TAKES, says), 1):
+        rig.take(text, due, ahead=ahead, slot=k, kind="wake_pause")
+        if after is not None:
+            after(k, says)
+    return says
+
+
+def his_voices(seconds=2.5):
+    lines = [sit.take_words("wake_pause", t) for t in HIS_TAKES]
+    q = record.cue_fields
+    where = "room-a, about 3 m, facing the robot"
+    lines.append(sit.spoken("file x due=1 " + q({"kind": "takes", "where": where, "moved": "1"})))
+    lines.append(sit.spoken("place x due=1 " + q({"where": where, "ask": "1"})))
+    return {ln: sit.shape(speech(seconds)) for ln in lines}
+
+
+def take_calls(rig):
+    """The calls whose wav ends in a NOW tone, a burst of NOW_S at its end."""
+    out = []
+    for t, w in rig.calls:
+        rate, x = frames(w)
+        last = bursts(x, rate)[-1]
+        if abs(last[1] - last[0] - sit.NOW_S) < 0.02:
+            out.append((t, w, last[0]))
+    return out
+
+
+@pytest.mark.parametrize("waits", [True, False])
+def test_each_take_is_one_call_with_its_now_s_seconds_after_its_say_cue(waits):
+    """His file again: its line, its place, then each take one call, whose
+    NOW tone starts S seconds after the take's say cue, within 10 ms."""
+    rig = Rig(voices=his_voices(), waits=waits)
+    says = his_file(rig)
+    takes = take_calls(rig)
+    assert len(rig.calls) == 2 + len(HIS_TAKES) and len(takes) == len(HIS_TAKES)
+    for (t, _w, now_at), say in zip(takes, says):
+        assert abs(t + now_at - (say + 6.0)) < 0.010
+    for k, say in enumerate(says):  # one call from each say cue to the next
+        end = says[k + 1] if k + 1 < len(says) else float("inf")
+        assert len([c for c in rig.calls if say <= c[0] < end]) == 1
+    s = rig.state
+    assert (s.spoke, s.cut, s.unspoken, s.late, s.failed, s.played) == (10, 0, 0, 0, 0, 8 * 3)
+    assert "24 cue(s) sounded in 10 sound(s)" in s.summary() and "8 tick(s) left out" in s.summary()
+
+
+def test_the_now_tone_keeps_its_time_when_its_wav_is_made_late_or_waits(monkeypatch):
+    """A take's wav made 0.1 s past its start loses 0.1 s of its lead; one
+    that waits for a file's line starts when that ends. In both the NOW
+    starts at its time."""
+    rig = Rig(voices={"a": sit.shape(speech(1.0)), "Next file, press Enter when ready.": sit.shape(speech(2.0))})
+    made = sit.take_sound
+
+    def slow(*a, **k):
+        rig.clock.t += sit.PREP_S + 0.1
+        return made(*a, **k)
+    monkeypatch.setattr(sit, "take_sound", slow)
+    rig.take("a", 110.0, ahead=6.0, slot=1)
+    monkeypatch.setattr(sit, "take_sound", made)
+    rig.at(118.0, "file f-2 due=118.000 " + record.cue_fields({"kind": "takes", "where": "x", "take": "",
+                                                               "text": "", "for": ""}))
+    rig.take("a", 120.4, ahead=6.0, slot=2)  # the file's wav plays until about 120.6
+    (t1, w1, now1), (t2, _w2, now2) = take_calls(rig)
+    assert abs(t1 + now1 - 116.0) < 0.010 and abs(t2 + now2 - 126.4) < 0.010
+    rate, x = frames(w1)
+    assert abs(bursts(x, rate)[0][0] - (sit.LEAD_S - 0.1 + 0.03)) < 0.01  # the lead, 0.1 s shorter
+    assert t2 >= 118.0 + sit.wav_seconds(rig.calls[1][1]) - 1e-6
+    rig.assert_one_at_a_time()
+
+
+def test_no_call_is_made_while_a_takes_wav_is_due_to_be_playing():
+    """A player that returns at once: every press, line and take waits for
+    the wav before it to end, and a press too near the next take is mixed
+    into that take's wav."""
+    rig = Rig(voices={**his_voices(), "Marked.": sit.shape(speech(0.7)),
+                      "Takes left over. Press Enter to say them now, or s to leave them.": sit.shape(speech(3.0))})
+
+    def presses(k, says):
+        if k == 3:
+            rig.at(says[2] + 6.1, mark_line(says[2] + 6.1, until=says[3] + 6.0))  # inside take 3's wav
+            rig.at(says[3] - 0.1, mark_line(says[3] - 0.1, until=says[3] + 6.0))  # 0.1 s before take 4's say cue
+    says = his_file(rig, after=presses)
+    rig.at(says[-1] + 6.2, "retakes v1s1-17 due=0 n=2\n")
+    rig.assert_one_at_a_time()
+    assert rig.state.held == 1 and rig.state.confirmed == 2
+
+
+def test_every_wav_begins_with_low_noise_never_digital_zero():
+    wavs = []
+    rig = Rig(voices={**his_voices(), "Marked.": sit.shape(speech(0.7))})
+
+    def presses(k, says):
+        if k == 1:
+            rig.at(says[0] + 6.1, mark_line(says[0] + 6.1, until=says[1] + 6.0))
+            rig.at(says[1] - 0.1, mark_line(says[1] - 0.1, until=says[1] + 6.0))
+    his_file(rig, after=presses)
+    wavs += [w for _t, w in rig.calls]
+    rig = Rig(voices=None)
+    rig.at(100.0, cue_lines(due=100.0)[0])
+    rig.at(200.0, "now x 1 0 due=200.000\n")
+    rig.at(300.0, mark_line(300.0))
+    wavs += [w for _t, w in rig.calls]
+    sit.test_tone(wavs.append, out=io.StringIO(), line=sit.shape(speech(1.0)))
+    sit.say_test(["Ehmet"], ["Emmet"], stand_in_render([]), wavs.append, sleep=lambda s: None, out=io.StringIO())
+    clock = Clock(0.0)
+    sit.say_check({ln: sit.shape(speech(1.0)) for ln in sit.check_lines(6)}, wavs.append, ahead=6.0, wall=clock,
+                  sleep=clock.sleep, out=io.StringIO())
+    wavs.append(sit.lead_sound(sit.SOUNDS["warning"]))
+    assert len(wavs) > 20
+    for w in wavs:
+        assert_lead(w)
+
+
+def test_say_check_plays_two_takes_and_a_new_places_line_through_the_sittings_path():
+    clock = Clock(1000.0)
+    calls = []
+
+    def play(w):  # as winsound, which returns when the sound ends
+        calls.append((clock.t, w))
+        clock.t += sit.wav_seconds(w)
+    lines = sit.check_lines(6)
+    assert lines == [sit.SAMPLE_LINE, "The next file is at a new place, room A, about 3 metres, facing the robot. "
+                                      "Move there, then press Enter."]
+    out = io.StringIO()
+    code = sit.say_check({ln: sit.shape(speech(2.5)) for ln in lines}, play, ahead=6.0, wall=clock,
+                         sleep=clock.sleep, out=out)
+    assert code == 0 and len(calls) == 3
+    for (t, w), say in zip(calls, (1000.5, 1000.5 + 6.0 + sit.CHECK_GAP_S)):
+        rate, x = frames(w)
+        parts = bursts(x, rate)
+        assert len(parts) == 4 and abs(t + parts[-1][0] - (say + 6.0)) < 0.010  # line, 2, 1, NOW
+    assert 20 <= clock.t - 1000 <= 35
+    text = out.getvalue()
+    assert "take 1: " in text and "take 2: " in text and "the next file, at a new place" in text
+    assert sit.say_check({}, [].append, ahead=6.0, wall=Clock(0.0), sleep=lambda s: None, out=io.StringIO()) == 1
+
+
+def test_main_runs_the_say_check_with_its_lines_rendered(monkeypatch):
+    monkeypatch.setattr(sit, "winsound_player", lambda: [].append)
+    monkeypatch.setattr(sit, "deepgram_key", lambda: None)
+    seen = {}
+    monkeypatch.setattr(sit, "render", lambda lines, key, spelling, decoy_spelling:
+                        seen.update(lines=lines, spelling=spelling) or sit.Voices())
+    monkeypatch.setattr(sit, "say_check", lambda voices, play, ahead: seen.update(ahead=ahead) or 0)
+    assert sit.main(["--say-check", "--say-ahead", "6", "--say-spelling", "Emmet"]) == 0
+    assert seen == {"lines": sit.check_lines(6.0), "spelling": "Emmet", "ahead": 6.0}
+    with pytest.raises(SystemExit):
+        sit.main(["--say-check", "--say-ahead", "0"])

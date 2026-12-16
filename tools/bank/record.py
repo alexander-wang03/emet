@@ -279,7 +279,7 @@ INSTRUCTIONS = {
     "pause": "read the first part, hold while HOLD shows, then read the rest",
     "long": "the name, then read the paragraph in one go",
     "talk": "talk as asked. Never say the name",
-    "room_tone": "nobody speaks. Keep still",
+    "room_tone": "STAY SILENT and keep still. Nothing to say",
     "room_response": "play the sweep on your phone at mouth height, then keep still",
 }
 
@@ -778,7 +778,21 @@ def next_line(entry: "Entry | None") -> str:
     """The read-ahead under a prompt, naming the take the next slot asks for."""
     if entry is None:
         return "next: nothing more in this file"
+    if entry.take.kind in SILENT_KINDS:
+        return f"next{sheet_mark(entry)}: ({INSTRUCTIONS[entry.take.kind]})"
     return f"next{sheet_mark(entry)}: {prompt_words(entry.take, 1) if entry.take.kind == 'pause' else entry.take.text}"
+
+
+#: Kinds whose text describes the take and is never said: the screen shows
+#: their instruction alone, with no words in the large letters (ledger L140:
+#: "nobody speaks" in the words' place was read aloud into
+#: v1s1-01-a-near-room-tone-2, 2026-12-07).
+SILENT_KINDS = frozenset({"room_tone"})
+
+
+def screen_words(t: PlanTake, part: int) -> str | None:
+    """The words the screen shows in large letters for a take, or None for a take with nothing to say."""
+    return None if t.kind in SILENT_KINDS else prompt_words(t, part)
 
 
 def sheet_mark(entry: "Entry | None") -> str:
@@ -876,7 +890,7 @@ class Screen:
             words, instruction = "nothing", "keep still: this slot was kept for a retake"
         else:
             t = entry.take
-            words = prompt_words(t, part)
+            words = screen_words(t, part)
             instruction = INSTRUCTIONS[t.kind] + ("   (again)" if entry.retake_of else "")
             if part == 1:
                 instruction = "NOW: " + instruction
@@ -889,7 +903,7 @@ class Screen:
         """The take whose line the laptop speaks now, before its NOW at now_at."""
         t = entry.take
         instruction = (f"LISTEN: at NOW, {INSTRUCTIONS[t.kind]}" + ("   (again)" if entry.retake_of else ""))
-        self._take = (f.id, self._head(f, slot, entry, pos), instruction, t.text)
+        self._take = (f.id, self._head(f, slot, entry, pos), instruction, screen_words(t, 1) and t.text)
         self._write(self.CLEAR + self._render(*self._take[1:], None, upcoming))
 
     def note(self, text: str) -> None:
@@ -990,14 +1004,17 @@ class CueScreen:
                   + cue_fields(fields))
         tell(self.inner, "listen", f, slot, entry, pos, now_at, upcoming=upcoming)
 
-    def file(self, f: PlanFile) -> None:
-        """The `file` line, at a file's start screen, which waits for Enter."""
+    def file(self, f: PlanFile, moved: bool = False) -> None:
+        """The `file` line, at a file's start screen, which waits for Enter;
+        `moved=1` when the file is at a new place, so the laptop says where
+        before Enter (ledger L141)."""
         if self.spoken:
             kinds = {t.kind for t in f.takes}
             long = f.takes[0] if len(kinds) == 1 and kinds <= LONG_KINDS else None
             self._cue(f"file {f.id} due={self.wall():.3f} " + cue_fields({
                 "kind": f.kind, "where": where_line(f), "take": long.kind if long else "",
-                "text": long.text if long else "", "for": f"{f.every_s:g}" if long else ""}))
+                "text": long.text if long else "", "for": f"{f.every_s:g}" if long else "",
+                "moved": "1" if moved else "0"}))
 
     def place(self, f: PlanFile, ask: bool) -> None:
         """The `place` line, at a new place, before the metres are asked for there."""
@@ -1922,7 +1939,7 @@ def run_sitting(plan: Plan, bank: Path, *, clock, screen, keys, recorder=RECORDE
                 screen.note(f"{f.id}: recorded already, skipped")
                 out.skipped.append(f.id)
                 continue
-            tell(screen, "file", f)
+            tell(screen, "file", f, f.at != place)
             answer = keys.ask(f"\nnext: {f.id}, {f.seconds} s, {len(f.takes)} takes at {where_line(f)}"
                               + (f". {f.say}" if f.say else "")
                               + f"\nEnter starts it, s skips it, q ends the sitting ({i + 1} of {len(files)})")

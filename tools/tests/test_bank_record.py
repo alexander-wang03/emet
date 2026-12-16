@@ -769,6 +769,10 @@ def test_every_screen_fits_the_terminal_with_its_head_and_first_words(width, hei
             assert record.screen_rows(lines, width) <= height - 1, (f.id, len(lines))
             real = [ln for ln in lines if ln]
             assert real[0].startswith(f.id + "   prompt") and real[1].removeprefix("NOW: ").startswith(record.INSTRUCTIONS[e.take.kind][:10])
+            if e.take.kind in record.SILENT_KINDS:
+                # Ledger L140: a room tone's text is never shown as words to say.
+                assert e.take.text not in sc and real[2].startswith("next"), (f.id, real[2][:60])
+                continue
             words = record.prompt_words(e.take, part)
             first = record.big(words.split()[0], width)[0]
             assert real[2] == words[:len(real[2])] or real[2].startswith(first), (f.id, real[2][:60])
@@ -1666,6 +1670,37 @@ def test_the_spoken_cues_name_the_file_the_place_and_each_take_with_its_delivery
     assert all("[" not in c["text"] for c in say)
     for c in say:
         assert abs(float(c["until"]) - float(c["due"]) - 4) < 0.5  # the dry run's wall clock runs on as it writes
+
+
+def test_a_file_at_a_new_place_says_so_in_its_own_cue_before_enter(tmp_path):
+    """Ledger L141: the `file` cue, written before Enter, carries moved=1 at
+    a new place, so the laptop says where before the speaker presses Enter."""
+    cues = tmp_path / "cues.txt"
+    assert record.main([str(SITTINGS[0]), "--dry-run", "--bank", str(tmp_path / "dry"), "--cues", str(cues),
+                        "--say-ahead", "4", "--only",
+                        "v1s1-15-a-near-talk-type,v1s1-16-a-3m-room-tone,v1s1-17-a-3m-wake-1"]) == 0
+    lines = cues.read_text(encoding="utf-8").splitlines()
+    files = [(ln.split()[1], record_cue(ln)["moved"]) for ln in lines if ln.startswith("file ")]
+    assert files == [("v1s1-15-a-near-talk-type", "1"), ("v1s1-16-a-3m-room-tone", "1"),
+                     ("v1s1-17-a-3m-wake-1", "0")]
+    verbs = [ln.split()[0] for ln in lines if ln.split()[0] in ("file", "place")]
+    assert verbs == ["file", "place", "file", "place", "file"]  # each new place's line comes first in its file's
+
+
+def test_a_room_tone_take_shows_its_instruction_and_no_words_to_say():
+    """Ledger L140: "nobody speaks" in the words' place was read aloud into
+    v1s1-01-a-near-room-tone-2. The screen shows an instruction alone."""
+    plan = record.load_plan(SITTINGS[0])
+    f = next(f for f in plan.files if f.kind == "room_tone")
+    out = io.StringIO()
+    screen = record.Screen(out=out, width=100, height=30)
+    e = record.Entry(f.takes[0])
+    screen.listen(f, 0, e, 0, 64000)
+    screen.show(f, 0, e, 1, 64000)
+    assert record.next_line(e) == "next: (STAY SILENT and keep still. Nothing to say)"
+    for sc in out.getvalue().split(record.Screen.CLEAR)[1:]:
+        assert "nobody speaks" not in sc and "STAY SILENT" in sc
+    assert record.screen_words(f.takes[0], 1) is None
 
 
 def test_without_say_ahead_the_cue_file_holds_only_counts_and_nows(tmp_path):
